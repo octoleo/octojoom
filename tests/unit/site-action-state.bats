@@ -49,6 +49,18 @@ SH
   diff -r "$SANDBOX/before" "$directory"
 }
 
+@test "Compose uses the project's saved storage path and inherits unspecified host paths" {
+  make_joomla_container first FIRST first
+  link_enabled joomla "$VDM_CONTAINER"
+  printf 'VDM_PROJECT_PATH=/custom/storage\n' > "$VDM_REPO_PATH/joomla/available/$VDM_CONTAINER/.env"
+  export VDM_PROJECT_PATH VDM_REPO_PATH
+  hook_command docker <<'SH'
+[ -z "${VDM_PROJECT_PATH+x}" ] && [ -n "$VDM_REPO_PATH" ] || exit 13
+SH
+  run joomla__TRuST__redeploy
+  assert_success
+}
+
 @test "disabled website details expose enable and retain maintenance settings" {
   make_joomla_container alpha ALPHA first
   readJoomlaSiteFacts() { VDM_SITE_ENABLED=disabled; }

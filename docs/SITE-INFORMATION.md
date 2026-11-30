@@ -106,6 +106,9 @@ octojoom --type joomla --task logs --container demo.example.test --service jooml
 and `redeploy` runs `up -d --force-recreate`. These actions, enable, and bulk up
 use the project's existing Compose configuration. The same commands work for
 PlantUML, n8n, and other applications registered in the Joomla inventory.
+Compose receives the calling shell's application variables. For Octojoom's two
+host paths, `VDM_PROJECT_PATH` and `VDM_REPO_PATH`, a value in the project's
+effective environment file takes precedence over the Octojoom host default.
 These commands require an enabled site, preserve that state and do not remove volumes or
 implicitly pull newer images. Existing `up` and `down` tasks still operate on all
 enabled sites. Enable/disable retain their original platform behavior; a failed
