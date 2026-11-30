@@ -170,17 +170,17 @@ if grep -q must-not-copy "$SITE/.env"; then echo "Unrelated secret copied" >&2; 
 grep -q 'memory_limit = 128M' "$PHP_INI"
 [ ! -e "$SITE/php.ini" ]
 
-# Sites using defaults refresh the same project INI when started normally.
-# Waiting without recreation ensures the test cannot repair a stale bind mount.
+# Starting an existing project uses its saved INI, even after host defaults change.
+saved_files=$(sha256sum "$PHP_INI" "$COMPOSE" "$SITE/.env")
 joomlaSiteCompose "$VDM_CONTAINER" stop "$WEB"
 printf 'VDM_memory_limit="192M"\n' > "$VDM_SRC_PATH/.env"
 OCTOJOOM_CLI_KEYS=()
 OCTOJOOM_CLI_VALUES=()
 joomlaSiteLifecycle start
 joomlaSiteCompose "$VDM_CONTAINER" up -d --no-recreate --wait "$WEB"
-grep -q 'memory_limit = 192M' "$PHP_INI"
+[ "$(sha256sum "$PHP_INI" "$COMPOSE" "$SITE/.env")" = "$saved_files" ]
 readJoomlaSiteFacts "$VDM_CONTAINER"
-curl --fail --silent --show-error "$VDM_SITE_URL/?runtime-settings=1" | jq -e '.memory_limit == "192M"' >/dev/null
+curl --fail --silent --show-error "$VDM_SITE_URL/?runtime-settings=1" | jq -e '.memory_limit == "128M"' >/dev/null
 [ "$(docker inspect --format '{{.Id}}' "$DB")" = "$original_db" ]
 printf 'VDM_memory_limit="128M"\n' > "$VDM_SRC_PATH/.env"
 
@@ -198,10 +198,27 @@ server {
   location / { return 200 "local HTTPS\n"; }
 }
 NGINX
-docker run -d --name "$TLS" --publish 127.0.0.1::443 \
-  --mount "type=bind,source=$WORK/tls,target=/certs,readonly" \
-  --mount "type=bind,source=$WORK/tls/nginx.conf,target=/etc/nginx/conf.d/default.conf,readonly" \
-  nginx:alpine >/dev/null
+# Use the website controls to start and restart this standalone Nginx project.
+tls_site="tls-$RUN_ID.localhost"
+tls_directory="$VDM_REPO_PATH/joomla/available/$tls_site"
+mkdir -p "$tls_directory"
+cat > "$tls_directory/docker-compose.yml" <<YAML
+name: $TLS
+services:
+  proxy:
+    image: nginx:alpine
+    container_name: $TLS
+    network_mode: bridge
+    ports:
+      - "127.0.0.1::443"
+    volumes:
+      - "$WORK/tls:/certs:ro"
+      - "$WORK/tls/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
+YAML
+runJoomlaSiteAction "$tls_site" enable
+tls_started=$(docker inspect --format '{{.State.StartedAt}}' "$TLS")
+runJoomlaSiteAction "$tls_site" restart
+[ "$(docker inspect --format '{{.State.StartedAt}}' "$TLS")" != "$tls_started" ]
 tls_address=$(docker port "$TLS" 443/tcp)
 tls_port="${tls_address##*:}"
 cat > "$VDM_REPO_PATH/traefik/docker-compose.yml" <<YAML

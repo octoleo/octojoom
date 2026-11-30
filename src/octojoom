@@ -4068,15 +4068,9 @@ function joomla__TRuST__enable() {
   if ! hasDirectories "${VDM_CONTAINER_TYPE}/available/"; then
     showError "The path ${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/ does not exist or is empty, first run a ${VDM_CONTAINER_TYPE^} setup."
     return 1
-  elif [ ! -d "${VDM_PROJECT_PATH}" ]; then
-    # this should never happen, but in case
-    showError "The path ${VDM_PROJECT_PATH} does not exist, so we can't mount the persistent volumes. This error should never show, \
-      please open an issue and report octojoom-error-1234 with the steps of how you got here?"
-    return 1
   elif [ ${#VDM_CONTAINER} -ge 1 ]; then
     # this means we have a single already selected container to enable if it exists
     if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${VDM_CONTAINER}" ]; then
-      joomlaPHPEnsureSiteIni "$VDM_CONTAINER" >/dev/null || return $?
       joomlaLinkAndStartSite "$VDM_CONTAINER" || {
         local compose_status=$?
         unset VDM_CONTAINER
@@ -4107,7 +4101,6 @@ function joomla__TRuST__enable() {
       for containered in "${vdm_enable_me_array[@]}"; do
         # remove the " from the string
         container="${containered//\"/}"
-        joomlaPHPEnsureSiteIni "$container" >/dev/null || return $?
         joomlaLinkAndStartSite "$container" || return $?
       done
     fi
@@ -4425,7 +4418,6 @@ function joomla__TRuST__up() {
     for yml in "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/"*/*.yml; do
       # get the vdm_container value
       vdm_container="${yml%/docker-compose.yml}"
-      joomlaPHPEnsureSiteIni "${vdm_container##*/}" >/dev/null || return $?
       # check if image has its own env file also
       evn_file=''
       # check if image has its own env file also
@@ -11401,32 +11393,19 @@ function joomla__TRuST__path() {
 }
 
 function joomlaSiteLifecycle() {
-  local site="${VDM_CONTAINER:-}" action="$1" recreated='' service services
-  local -a remaining=()
-  case "$action" in start|stop|restart|redeploy) ;; *) return 17 ;; esac
+  local site="${VDM_CONTAINER:-}" action="$1"
+  case "$action" in
+    start) set -- up -d ;;
+    stop|restart) set -- "$action" ;;
+    redeploy) set -- up -d --force-recreate ;;
+    *) return 17 ;;
+  esac
   resolveJoomlaSite "$site" || return 1
   if [ "$(getJoomlaSiteEnabledState "$site")" != enabled ]; then
     printf 'Website %s is not enabled; enable it first before using %s.\n' "$site" "$action" >&2
     return 1
   fi
-  if [ "$action" != stop ]; then recreated=$(joomlaPHPEnsureSiteIni "$site") || return $?; fi
-  case "$action" in
-    start) joomlaSiteCompose "$site" up -d ;;
-    stop) joomlaSiteCompose "$site" stop ;;
-    restart)
-      if [ -n "$recreated" ]; then
-        services=$(joomlaSiteCompose "$site" config --services) || return $?
-        while IFS= read -r service; do
-          [ -z "$service" ] || [ "$service" = "$recreated" ] || remaining+=("$service")
-        done <<< "$services"
-        [ "${#remaining[@]}" -gt 0 ] || return 0
-        joomlaSiteCompose "$site" restart "${remaining[@]}"
-      else
-        joomlaSiteCompose "$site" restart
-      fi
-      ;;
-    redeploy) joomlaSiteCompose "$site" up -d --force-recreate ;;
-  esac
+  runContainerCompose "$VDM_SITE_ENV" "$VDM_SITE_COMPOSE" "$@"
 }
 
 function joomla__TRuST__start() {
@@ -17153,13 +17132,12 @@ function joomlaPHPWriteDefaults() {
   joomlaPHPPatchIni "$source" "$destination" "${changes[@]}"
 }
 
-# Prepare defaults before a site starts. Existing unmarked files are custom:
-# never replace older/manual overrides merely because they predate this flag.
-# Print only the name of an already-running PHP service recreated by this call.
+# Prepare PHP defaults when restoring a Joomla backup to a new site.
+# Existing unmarked files contain the operator's settings.
 # shellcheck disable=SC2034,SC2016 # Caller-local values and literal jq variables.
 function joomlaPHPEnsureSiteIni() {
   (
-    local site="$1" model mounts source='' old_target='' target destination mount_source custom='' stage setting variable value running
+    local site="$1" model mounts source='' old_target='' target destination mount_source custom='' stage setting variable value
     local OCTOJOOM_SITE_PHP_FILE='' OCTOJOOM_SITE_VALIDATE_FUNCTION=joomlaPHPValidatePublished
     local OCTOJOOM_EXPECTED_PHP='' OCTOJOOM_PHP_CHANGED_SETTINGS=''
     local -a OCTOJOOM_SITE_FILE_TARGETS=() OCTOJOOM_SITE_FILE_SOURCES=() changes=()
@@ -17217,15 +17195,10 @@ function joomlaPHPEnsureSiteIni() {
     writeEnvVariable "$stage/.env" "VDM_${VDM_SITE_ENV_KEY}_PHP_CUSTOM=false" true || exit 1
     mount_source=$(joomlaWebHostPath "$destination") || exit 1
     joomlaPHPReplaceMount "$VDM_SITE_COMPOSE" "$stage/docker-compose.yml" "$VDM_SITE_SERVICE" "$old_target" "$mount_source" "$target" || exit 1
-    running=$(joomlaSiteCompose "$site" ps --status running --services) || exit 1
     OCTOJOOM_SITE_PHP_FILE="$destination"
     OCTOJOOM_SITE_FILE_TARGETS=("$destination")
     OCTOJOOM_SITE_FILE_SOURCES=("$stage/php.ini")
-    sitePublishConfiguration "$site" "$stage/docker-compose.yml" "$stage/.env" "$VDM_SITE_SERVICE" >&2 || exit $?
-    if printf '%s\n' "$running" | grep -qxF "$VDM_SITE_SERVICE"; then
-      printf '%s\n' "$VDM_SITE_SERVICE"
-    fi
-    exit 0
+    sitePublishConfiguration "$site" "$stage/docker-compose.yml" "$stage/.env" "$VDM_SITE_SERVICE" >&2
   )
 }
 
@@ -20239,11 +20212,10 @@ function cliConfigPath() {
   esac
 }
 
-# Read the normalized Compose identity without a jq dependency. A replacement
-# may change options, but must not silently select a different Docker project.
+# Read the normalized Compose identity to decide whether to refresh live services.
 function cliComposeProjectName() {
   local model name
-  model=$(migrationRunCompose "$1" "$2" --project-directory "$3" config) || return 1
+  model=$(runContainerCompose "$1" "$2" --project-directory "$3" config) || return $?
   name=$(printf '%s\n' "$model" | awk '/^name:[[:space:]]/ {count++; sub(/^name:[[:space:]]*/, ""); value=$0} END {if (count != 1) exit 1; print value}') || return 1
   decodeEnvValue "$name" name || return 1
   [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 1
@@ -20252,7 +20224,7 @@ function cliComposeProjectName() {
 
 function cliConfiguration() {
   local file kind="${VDM_CONFIG_KIND:-compose}" candidate backup compose='' env_file='' running='' service status=0
-  local candidate_compose candidate_env project_directory original_project candidate_project
+  local candidate_compose candidate_env project_directory original_project candidate_project configured note=''
   file=$(cliConfigPath) || return $?
   [ -n "$file" ] || return 1
   case "${VDM_ACTION:-path}" in
@@ -20260,11 +20232,11 @@ function cliConfiguration() {
     read) cat -- "$file";;
     replace)
       if [ ! -f "${VDM_INPUT_FILE:-}" ] || [ -L "$VDM_INPUT_FILE" ] || [ ! -f "$file" ] || [ -L "$file" ]; then echo >&2 'ERROR: Replacement requires --file with a regular file and an existing configuration.'; return 17; fi
-      [ "$VDM_CONTAINER_TYPE" != settings ] || kind='env'
       candidate=$(mktemp "${file}.candidate.XXXXXX") || return 1
       if ! cp "$VDM_INPUT_FILE" "$candidate" || ! chmod 600 "$candidate"; then rm -f "$candidate"; return 1; fi
-      if [ "$kind" = env ] && ! (loadEnvFile "$candidate"); then rm -f "$candidate"; return 17; fi
-      if [ "$VDM_CONTAINER_TYPE" != settings ]; then
+      if [ "$VDM_CONTAINER_TYPE" = settings ]; then
+        (loadEnvFile "$candidate") || { rm -f "$candidate"; return 17; }
+      else
         if [ -n "${VDM_CONTAINER:-}" ]; then compose="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/available/$VDM_CONTAINER/docker-compose.yml"
         elif [[ "$VDM_CONTAINER_TYPE" == traefik || "$VDM_CONTAINER_TYPE" == portainer ]]; then compose="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/docker-compose.yml"; fi
         if [ -n "$compose" ]; then
@@ -20273,33 +20245,37 @@ function cliConfiguration() {
           candidate_compose="$compose" candidate_env="$env_file"
           [ "$kind" != env ] || candidate_env="$candidate"
           [ "$kind" != compose ] || candidate_compose="$candidate"
-          if ! original_project=$(cliComposeProjectName "$env_file" "$compose" "$project_directory") ||
-            ! candidate_project=$(cliComposeProjectName "$candidate_env" "$candidate_compose" "$project_directory"); then
-            echo >&2 'ERROR: Cannot validate the original and replacement Compose project identities.'
-            rm -f "$candidate"; return 1
+          candidate_project=$(cliComposeProjectName "$candidate_env" "$candidate_compose" "$project_directory") || { status=$?; rm -f "$candidate"; return "$status"; }
+          if ! original_project=$(OCTOJOOM_NON_INTERACTIVE=true cliComposeProjectName "$env_file" "$compose" "$project_directory" 2>/dev/null); then
+            note='Previous configuration could not be inspected. Deploy the saved configuration when ready.'
+          elif [ "$original_project" != "$candidate_project" ]; then
+            note="Project changed from $original_project to $candidate_project. Deploy the new project when ready."
+          elif ! running=$(OCTOJOOM_NON_INTERACTIVE=true runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" ps --status running --services 2>/dev/null); then
+            running=''
+            note='Running services could not be inspected. Deploy the saved configuration when ready.'
+          elif [ -n "$running" ]; then
+            configured=$(runContainerCompose "$candidate_env" "$candidate_compose" --project-directory "$project_directory" config --services) || { status=$?; rm -f "$candidate"; return "$status"; }
           fi
-          if [ "$original_project" != "$candidate_project" ]; then
-            echo >&2 'ERROR: Configuration replacement cannot change the Compose project name.'
-            rm -f "$candidate"; return 17
-          fi
-          # Observe the ORIGINAL configuration before publishing. A candidate
-          # must never redirect discovery to a different project or service set.
-          running=$(migrationRunCompose "$env_file" "$compose" --project-directory "$project_directory" ps --status running --services) || { rm -f "$candidate"; return 1; }
         fi
       fi
       backup=$(mktemp "${file}.backup.XXXXXX") || { rm -f "$candidate"; return 1; }
       if ! cp -p "$file" "$backup" || ! mv -f "$candidate" "$file"; then rm -f "$candidate" "$backup"; return 1; fi
       if [ -n "$compose" ] && [ -n "$running" ]; then
         local -a services=()
-        while IFS= read -r service; do [ -z "$service" ] || services+=("$service"); done <<<"$running"
-        migrationRunCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || status=$?
+        while IFS= read -r service; do
+          if [ -n "$service" ] && grep -Fxq -- "$service" <<< "$configured"; then services+=("$service"); fi
+        done <<< "$running"
+        if [ "${#services[@]}" -gt 0 ]; then
+          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || status=$?
+        fi
         if [ "$status" -ne 0 ]; then
           cp -p "$backup" "$file" || { echo >&2 "ERROR: Restore the retained configuration: $backup"; return "$status"; }
-          migrationRunCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || echo >&2 "ERROR: Configuration restored; runtime recovery failed. Backup: $backup"
+          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || echo >&2 "ERROR: Configuration restored; runtime recovery failed. Backup: $backup"
           return "$status"
         fi
       fi
-      printf 'Configuration saved. Previous file: %s\n' "$backup";;
+      printf 'Configuration saved. Previous file: %s\n' "$backup"
+      [ -z "$note" ] || printf '%s\n' "$note";;
     *) echo >&2 'ERROR: Configuration action must be path, read or replace.'; return 17;;
   esac
 }
@@ -20873,13 +20849,25 @@ function removeShellIntegration() {
   done
 }
 
-# Read operator preferences for the menu and ordinary Joomla setup. These
-# workflows can use valid saved settings even when the file has custom entries.
+# The interactive menu and direct Compose controls can manage any application.
+function usesComposeControls() {
+  local task="${VDM_TASK:-}"
+  [ -z "${OCTOJOOM_CLI_ACTION:-}" ] || return 1
+  [ -z "${VDM_CONTAINER:-}" ] || task="${task:-enable}"
+  case "$task" in
+    '') [ -z "${VDM_CONTAINER_TYPE:-}" ] ;;
+    enable|disable|up|down|start|stop|restart|redeploy|edit) return 0 ;;
+    config) [ "${VDM_CONTAINER_TYPE:-}" != settings ] ;;
+    *) return 1 ;;
+  esac
+}
+
 function loadStartupEnv() {
   case "${VDM_CONTAINER_TYPE:-}/${VDM_TASK:-}/${OCTOJOOM_CLI_ACTION:-}" in
-    //|joomla/setup/|joomla/playground/|joomla/align/) readSetupEnvValues "$1" --preferences ;;
-    *) loadEnvFile "$1" ;;
+    joomla/setup/|joomla/playground/|joomla/align/) ;;
+    *) if ! usesComposeControls; then loadEnvFile "$1"; return $?; fi ;;
   esac
+  readSetupEnvValues "$1" --preferences
 }
 
 function cliResolvePaths() {
@@ -21126,10 +21114,14 @@ while [ ${#VDM_REPO_PATH} -le 1 ] || [ ! -d "${VDM_REPO_PATH}" ]; do
   # trip switch of first run
   VDM_FIRST_RUN=true
 done
-# add this value if not set variable
+# Installed Compose projects can use Docker volumes or their own bind paths.
+octojoom_prompt_project_path=true
+if [ -f "${VDM_SRC_PATH}/.env" ] && ! "$VDM_FIRST_RUN" && usesComposeControls; then
+  : "${VDM_PROJECT_PATH:=${VDM_HOME_PATH}/Projects}"
+  octojoom_prompt_project_path=false
+fi
 setEnvVariable "VDM_REPO_PATH=\"${VDM_REPO_PATH}\"" || exit $?
-# get repo path where store the container deploy scripts
-while [ ${#VDM_PROJECT_PATH} -le 1 ] || [ ! -d "${VDM_PROJECT_PATH}" ]; do
+while "$octojoom_prompt_project_path" && { [ ${#VDM_PROJECT_PATH} -le 1 ] || [ ! -d "${VDM_PROJECT_PATH}" ]; }; do
   # create the path if it exist
   if [ ${#VDM_PROJECT_PATH} -ge 1 ] && (whiptail --yesno "Can we create the ${VDM_PROJECT_PATH} projects' folder" \
     --title "Create the Path" --backtitle "${BACK_TITLE}" 8 112); then
@@ -21149,6 +21141,7 @@ while [ ${#VDM_PROJECT_PATH} -le 1 ] || [ ! -d "${VDM_PROJECT_PATH}" ]; do
   # trip switch of first run
   VDM_FIRST_RUN=true
 done
+unset octojoom_prompt_project_path
 # add this value if not set variable
 setEnvVariable "VDM_PROJECT_PATH=\"${VDM_PROJECT_PATH}\"" || exit $?
 # Install the owned shell integration as part of ordinary initialization.

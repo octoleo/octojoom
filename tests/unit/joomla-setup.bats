@@ -18,8 +18,6 @@ setup() {
   VDM_PHP_INI_TARGET=/usr/local/etc/php/conf.d/zz-octojoom.ini
   joomlaRuntimeIniTarget() { printf '%s\n' '/usr/local/etc/php/conf.d/zz-octojoom.ini'; }
   joomlaSetupPHPChoices() { return 0; }
-  # Setup creates the INI here; startup preparation has separate acceptance tests.
-  joomlaPHPEnsureSiteIni() { return 0; }
 }
 
 # the joomengine image source offered in expert mode (a radiolist tag)
@@ -126,8 +124,6 @@ fail_php_publication() {
 }
 
 @test "joomla setup: answering yes starts only the newly generated site" {
-  # Existing-site enable does PHP discovery. Setup has just written this INI.
-  joomlaPHPEnsureSiteIni() { return 41; }
   hasDirectories() { return 41; }
   octojoom_config
   answers 4.2 jcb JCB jcb no jcb_db jcb_user userpass rootpass yes yes

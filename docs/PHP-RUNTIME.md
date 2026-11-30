@@ -66,10 +66,10 @@ Choices persist as `VDM_<ENVKEY>_IMAGE` and
 `VDM_<ENVKEY>_PHP_<UPPERCASE_SETTING>` in the site's effective ENV. When a site
 previously used the shared ENV, its new ENV retains every referenced assignment
 and recognized setting in that site's scope. Unrelated sites' secrets are not
-copied. `VDM_<ENVKEY>_PHP_CUSTOM=false` refreshes global PHP defaults in the site's
-file when it starts. Custom setup or a site-specific settings edit sets this to
-`true`, preserving that site's custom values on subsequent starts. Changing an
-existing site never changes the host's global defaults.
+copied. `VDM_<ENVKEY>_PHP_CUSTOM=false` records that setup used the global
+defaults. Custom setup or a site-specific settings edit sets this to `true`.
+Existing sites use their saved PHP configuration across starts and restarts.
+Use **Change PHP settings** to apply new values to an existing Joomla site.
 
 Configuration changes are staged and validated before publication. The running
 PHP service is automatically recreated to apply its changed settings. Existing
