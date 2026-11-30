@@ -176,7 +176,8 @@ joomlaSiteCompose "$VDM_CONTAINER" stop "$WEB"
 printf 'VDM_memory_limit="192M"\n' > "$VDM_SRC_PATH/.env"
 OCTOJOOM_CLI_KEYS=()
 OCTOJOOM_CLI_VALUES=()
-joomlaSiteLifecycle start
+VDM_PROJECT_PATH="$WORK/unused-host-default" joomlaSiteLifecycle start
+[ ! -e "$WORK/unused-host-default" ]
 joomlaSiteCompose "$VDM_CONTAINER" up -d --no-recreate --wait "$WEB"
 [ "$(sha256sum "$PHP_INI" "$COMPOSE" "$SITE/.env")" = "$saved_files" ]
 readJoomlaSiteFacts "$VDM_CONTAINER"

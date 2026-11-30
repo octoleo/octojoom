@@ -4037,7 +4037,15 @@ function runContainerCompose() {
     return 1
   fi
   if [ -n "${env_file}" ]; then
-    runComposeProgress "$compose_file" compose --env-file "${env_file}" --file "${compose_file}" "$@" || compose_status=$?
+    (
+      # Octojoom exports its host paths at startup. Let Compose use paths saved
+      # by this project, with the host paths as defaults for older projects.
+      local name
+      while IFS='=' read -r name _; do
+        export -n "${name?}"
+      done < <(readEnvRecords "$env_file" setup 'VDM_PROJECT_PATH VDM_REPO_PATH')
+      runComposeProgress "$compose_file" compose --env-file "${env_file}" --file "${compose_file}" "$@"
+    ) || compose_status=$?
   else
     runComposeProgress "$compose_file" compose --file "${compose_file}" "$@" || compose_status=$?
   fi
