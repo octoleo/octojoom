@@ -9,11 +9,16 @@ setup() {
   octojoom_config
 }
 
-@test "headless: a selected lifecycle action never opens a dialog" {
-  make_joomla_container_with_php alpha ALPHA alpha
-  run_octojoom --container alpha.vdm.dev --non-interactive
+@test "headless: enable starts an n8n Compose project with no PHP or project storage directory" {
+  local site=n8n.vdm.dev directory="$VDM_REPO_PATH/joomla/available/n8n.vdm.dev"
+  mkdir -p "$directory"
+  printf 'services:\n  n8n:\n    image: n8nio/n8n\n' > "$directory/docker-compose.yml"
+  rmdir "$VDM_PROJECT_PATH"
+  run_octojoom --container "$site" --non-interactive
   assert_success
-  assert_file_exists "$VDM_REPO_PATH/joomla/enabled/alpha.vdm.dev"
+  assert_file_exists "$VDM_REPO_PATH/joomla/enabled/$site"
+  assert_command '^docker compose --file .*/enabled/n8n\.vdm\.dev/docker-compose\.yml up -d$'
+  refute_file_exists "$directory/php.ini"
   [ ! -s "$STUB_DIR/dialogs.log" ]
   refute_command 'apt-get|brew|choco|dnf'
 }
@@ -204,7 +209,7 @@ JSON
   [ ! -s "$STUB_DIR/dialogs.log" ]
 }
 
-@test "configuration: a changed Compose project name is refused before publication" {
+@test "configuration: a new Compose project name is saved without touching live containers" {
   make_joomla_container_with_php alpha ALPHA alpha
   local original="$VDM_REPO_PATH/joomla/available/alpha.vdm.dev/docker-compose.yml"
   printf 'name: replacement-project\n' >"$SANDBOX/replacement.yml"
@@ -212,7 +217,7 @@ JSON
   cp "$original" "$SANDBOX/original.yml"
   VDM_CONTAINER_TYPE=joomla VDM_CONTAINER=alpha.vdm.dev VDM_ACTION=replace
   VDM_CONFIG_KIND=compose VDM_INPUT_FILE="$SANDBOX/replacement.yml"
-  migrationRunCompose() {
+  runContainerCompose() {
     printf '%s\n' "$*" >>"$STUB_DIR/config-calls"
     case " $* " in
       *' config '*)
@@ -221,33 +226,37 @@ JSON
     esac
   }
   run cliConfiguration
-  assert_status 17
-  assert_output_contains 'cannot change the Compose project name'
-  cmp "$original" "$SANDBOX/original.yml"
+  assert_success
+  assert_output_contains 'Project changed from alpha-vdm-dev to replacement-project'
+  cmp "$original" "$SANDBOX/replacement.yml"
+  cmp "$original".backup.* "$SANDBOX/original.yml"
   refute_file_contains "$STUB_DIR/config-calls" ' ps '
   refute_file_contains "$STUB_DIR/config-calls" ' up '
-  [ -z "$(find "${original%/*}" -name '*.candidate.*' -o -name '*.backup.*')" ]
+  [ -z "$(find "${original%/*}" -name '*.candidate.*')" ]
 }
 
-@test "configuration: an environment replacement cannot redirect Compose identity" {
+@test "configuration: application environment variables are accepted when repairing a broken project" {
   make_joomla_container_with_php alpha ALPHA alpha
   local directory="$VDM_REPO_PATH/joomla/available/alpha.vdm.dev"
-  printf 'VDM_ALPHA_PROJECT=original\n' >"$directory/.env"
-  printf 'VDM_ALPHA_PROJECT=changed\n' >"$SANDBOX/replacement.env"
+  printf 'BROKEN ORIGINAL\n' >"$directory/.env"
+  printf 'N8N_HOST=n8n.example.test\n' >"$SANDBOX/replacement.env"
   VDM_CONTAINER_TYPE=joomla VDM_CONTAINER=alpha.vdm.dev VDM_ACTION=replace
   VDM_CONFIG_KIND=env VDM_INPUT_FILE="$SANDBOX/replacement.env"
-  migrationRunCompose() {
-    local project
+  runContainerCompose() {
     printf '%s\n' "$*" >>"$STUB_DIR/config-calls"
-    case " $* " in
-      *' config '*) migrationReadEnvValue "$1" VDM_ALPHA_PROJECT project || return 1; printf 'name: %s\n' "$project";;
-    esac
+    grep -q '^N8N_HOST=' "$1" || return 14
+    printf 'name: n8n\n'
   }
   run cliConfiguration
-  assert_status 17
-  assert_file_contains "$directory/.env" 'VDM_ALPHA_PROJECT=original'
+  assert_success
+  assert_output_contains 'Previous configuration could not be inspected'
+  cmp "$directory/.env" "$SANDBOX/replacement.env"
   refute_file_contains "$STUB_DIR/config-calls" ' ps '
   refute_file_contains "$STUB_DIR/config-calls" ' up '
+  printf 'INVALID REPLACEMENT\n' >"$SANDBOX/replacement.env"
+  run cliConfiguration
+  assert_status 14
+  assert_file_contains "$directory/.env" 'N8N_HOST=n8n.example.test'
 }
 
 @test "configuration: running services are discovered using only the original published files" {
@@ -263,15 +272,16 @@ JSON
     fi
     printf '\n# replacement marker\n' >>"$SANDBOX/replacement"
     VDM_INPUT_FILE="$SANDBOX/replacement"
-    migrationRunCompose() {
+    runContainerCompose() {
       printf '%s\n' "$*" >>"$STUB_DIR/config-calls"
       case " $* " in
+        *' config --services '*) printf 'joomlaalpha\n';;
         *' config '*) printf 'name: alpha-vdm-dev\n';;
         *' ps '*)
           [[ "$1" != *'.candidate.'* && "$2" != *'.candidate.'* ]] || return 12
           if [ "$VDM_CONFIG_KIND" = env ]; then ! grep -q 'replacement marker' "$1" || return 13
           else ! grep -q 'replacement marker' "$2" || return 13; fi
-          printf 'joomlaalpha\n';;
+          printf 'joomlaalpha\nremoved-service\n';;
         *' up '*)
           if [ "$VDM_CONFIG_KIND" = env ]; then grep -q 'replacement marker' "$1"
           else grep -q 'replacement marker' "$2"; fi;;
@@ -301,7 +311,7 @@ JSON
   printf '\n# replacement marker\n' >>"$SANDBOX/replacement.yml"
   VDM_CONTAINER_TYPE=joomla VDM_CONTAINER=alpha.vdm.dev VDM_ACTION=replace
   VDM_CONFIG_KIND=compose VDM_INPUT_FILE="$SANDBOX/replacement.yml"
-  migrationRunCompose() {
+  runContainerCompose() {
     printf '%s\n' "$*" >>"$STUB_DIR/config-calls"
     case " $* " in *' config '*) printf 'name: alpha-vdm-dev\n';; esac
   }
@@ -309,9 +319,10 @@ JSON
   assert_success
   refute_file_contains "$STUB_DIR/config-calls" ' up '
   cp "$SANDBOX/original.yml" "$original"
-  migrationRunCompose() {
+  runContainerCompose() {
     printf '%s\n' "$*" >>"$STUB_DIR/config-calls"
     case " $* " in
+      *' config --services '*) printf 'joomlaalpha\n';;
       *' config '*) printf 'name: alpha-vdm-dev\n';;
       *' ps '*) printf 'joomlaalpha\n';;
       *' up '*) if grep -q 'replacement marker' "$2"; then return 9; fi;;

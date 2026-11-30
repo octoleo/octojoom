@@ -160,6 +160,25 @@ record_calls() {
   assert_command '^docker compose .*enabled/jcb\.vdm\.dev/docker-compose\.yml up -d'
 }
 
+@test "cli: container controls read saved preferences alongside application variables" {
+  local site="plantuml.example.test" directory="${VDM_REPO_PATH}/joomla/available/plantuml.example.test"
+  mkdir -p "$directory"
+  printf '%s\n' 'services:' '  diagram:' '    image: plantuml/plantuml-server:jetty' >"$directory/docker-compose.yml"
+  cat >>"$VDM_SRC_PATH/.env" <<'ENV'
+TZ=Africa/Windhoek
+APP_VALUE=$(touch "$SANDBOX/unexpected")
+VDM_DOMAIN=example.test
+ENV
+
+  run_octojoom --type joomla --container "$site"
+  assert_success
+  assert_command '^docker compose .*plantuml\.example\.test/docker-compose\.yml up -d$'
+  run_octojoom --type joomla --task restart --sub-domain plantuml --non-interactive
+  assert_success
+  assert_command '^docker compose .*plantuml\.example\.test/docker-compose\.yml restart$'
+  refute_file_exists "$SANDBOX/unexpected"
+}
+
 @test "cli: --container with an unknown name fails without enabling anything" {
   make_joomla_container_with_php jcb JCB jcb
   run_octojoom --container nothere.vdm.dev
@@ -168,11 +187,13 @@ record_calls() {
   refute_command 'docker compose .* up'
 }
 
-@test "cli: without options the main menu is shown and quit exits 0" {
+@test "cli: installed menu opens and quits with a missing projects folder" {
+  rmdir "$VDM_PROJECT_PATH"
   answers quit
   run_octojoom
   assert_success
   assert_answers_used
+  refute_file_exists "$VDM_PROJECT_PATH"
 }
 
 @test "cli: an unknown task fails without opening the main menu" {

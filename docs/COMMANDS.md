@@ -165,7 +165,7 @@ Each new feature extends these same handlers and completion discovery.
 | Traefik / Portainer → Setup | `traefik setup`, `portainer setup` | domain; HTTPS requires secure email for Traefik, optional Cloudflare token | Existing templates; explicit `--enable` |
 | Traefik → Prepare local HTTPS | `traefik update` | none | Preserves existing proxy settings, prepares missing local HTTPS support; a stopped proxy stays stopped |
 | Traefik / Portainer lifecycle | respective `enable`, `disable`, `delete` | Type/task | Original singleton service behavior |
-| Expert Compose/ENV edit | existing `edit` task (TTY); automation uses `config` | `--action path|read|replace`, `--config-kind compose|env`, replacement `--file` | Selected effective path; validation and unchanged Compose project name before replacement; original running state preserved; recoverable previous file |
+| Expert Compose/ENV edit | existing `edit` task (TTY); automation uses `config` | `--action path|read|replace`, `--config-kind compose|env`, replacement `--file` | Docker Compose reads application variables and validates the replacement. Octojoom backs up the previous file and refreshes previously running services still defined in the same project. Renamed or previously unreadable projects can be deployed separately. |
 | Settings → Edit Config | `settings config` | same config actions; global `.env` | Literal ENV validation; no shell execution |
 | Settings → Basic/expert mode | `settings mode` | `--mode basic|expert` | Same `setMode` persistence |
 | Settings → Paths/help/about/report issue | `settings paths`, `help`, `about`, `issues` | None | Read-only text/link output; no implicit browser launch |

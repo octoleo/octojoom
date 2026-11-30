@@ -102,8 +102,10 @@ octojoom --type joomla --task redeploy --container demo.example.test --non-inter
 octojoom --type joomla --task logs --container demo.example.test --service joomlademo --tail 100 --non-interactive
 ```
 
-`start` runs Compose `up -d`; `stop` stops this site's services; `restart` restarts
-its current containers; `redeploy` recreates them from current configuration.
+`start` runs Compose `up -d`, `stop` runs `stop`, `restart` runs `restart`,
+and `redeploy` runs `up -d --force-recreate`. These actions, enable, and bulk up
+use the project's existing Compose configuration. The same commands work for
+PlantUML, n8n, and other applications registered in the Joomla inventory.
 These commands require an enabled site, preserve that state and do not remove volumes or
 implicitly pull newer images. Existing `up` and `down` tasks still operate on all
 enabled sites. Enable/disable retain their original platform behavior; a failed

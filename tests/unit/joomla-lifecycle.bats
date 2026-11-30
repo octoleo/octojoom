@@ -15,8 +15,6 @@ load ../helpers/common
 setup() {
   octojoom_setup
   VDM_CONTAINER_TYPE='joomla'
-  # PHP preparation is covered by php-defaults.bats and Docker acceptance.
-  joomlaPHPEnsureSiteIni() { return 0; }
   unset VDM_CONTAINER VDM_PUID VDM_PGID
 }
 
@@ -129,13 +127,18 @@ refute_running() {
 ###############################################################################
 # joomla__TRuST__up / joomla__TRuST__down
 
-@test "joomla up: starts every enabled container and no other" {
+@test "bulk up starts enabled Joomla and PlantUML projects and skips disabled projects" {
+  local site=plantuml.vdm.dev directory="$VDM_REPO_PATH/joomla/available/plantuml.vdm.dev"
+  mkdir -p "$directory"
+  printf 'services:\n  diagrams:\n    image: plantuml/plantuml-server:jetty\n    container_name: diagrams\n' > "$directory/docker-compose.yml"
   make_joomla_container abc ABC abc
   make_joomla_container xyz XYZ xyz
   link_enabled joomla abc.vdm.dev
+  link_enabled joomla "$site"
   run joomla__TRuST__up
   assert_success
   assert_running joomlaabc
+  assert_running diagrams
   refute_running joomlaxyz
 }
 

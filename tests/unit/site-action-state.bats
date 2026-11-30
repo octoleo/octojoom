@@ -7,38 +7,46 @@ setup() {
   REAL_DOCKER=''
   export REAL_DOCKER
   VDM_CONTAINER=first.vdm.dev
-  joomlaPHPEnsureSiteIni() { return 0; }
 }
 
 @test "disabled websites reject every service lifecycle command before invoking Compose" {
-  resolveJoomlaSite() { return 0; }
-  getJoomlaSiteEnabledState() { printf 'disabled\n'; }
-  joomlaSiteCompose() { printf '%s\n' "$*" >> "$SANDBOX/unexpected-compose"; }
+  make_joomla_container alpha ALPHA first
   local action
   for action in start stop restart redeploy; do
     run joomlaSiteLifecycle "$action"
     assert_failure
     assert_output_contains 'enable it first'
   done
-  [ ! -e "$SANDBOX/unexpected-compose" ]
+  refute_command '^docker compose '
 }
 
-@test "enabled websites retain all four service lifecycle commands" {
-  resolveJoomlaSite() { return 0; }
-  getJoomlaSiteEnabledState() { printf 'enabled\n'; }
-  joomlaSiteCompose() { printf '%s\n' "$*"; }
-  run joomlaSiteLifecycle start
-  assert_success
-  assert_equal "$output" 'first.vdm.dev up -d'
-  run joomlaSiteLifecycle stop
-  assert_success
-  assert_equal "$output" 'first.vdm.dev stop'
-  run joomlaSiteLifecycle restart
-  assert_success
-  assert_equal "$output" 'first.vdm.dev restart'
-  run joomlaSiteLifecycle redeploy
-  assert_success
-  assert_equal "$output" 'first.vdm.dev up -d --force-recreate'
+@test "PlantUML lifecycle passes the selected Compose file and environment straight to Docker" {
+  local site=plantuml.vdm.dev
+  local directory="$VDM_REPO_PATH/joomla/available/$site"
+  mkdir -p "$directory"
+  cat > "$directory/docker-compose.yml" <<'YAML'
+services:
+  diagrams:
+    image: plantuml/plantuml-server:${PLANTUML_TAG}
+YAML
+  printf 'PLANTUML_TAG=jetty\n' > "$directory/.env"
+  cp -R "$directory" "$SANDBOX/before"
+  link_enabled joomla "$site"
+  export PLANTUML_TAG=tomcat
+  OCTOJOOM_NON_INTERACTIVE=true
+  hook_command docker <<'SH'
+[ "$PLANTUML_TAG" = tomcat ] || exit 10
+SH
+
+  local action
+  for action in start restart redeploy stop; do
+    run runJoomlaSiteAction "$site" "$action"
+    assert_success
+  done
+  local compose="docker compose --env-file $directory/.env --file $directory/docker-compose.yml"
+  assert_equal "$(cat "$STUB_DIR/commands.log")" "$(printf '%s\n' \
+    "$compose up -d" "$compose restart" "$compose up -d --force-recreate" "$compose stop")"
+  diff -r "$SANDBOX/before" "$directory"
 }
 
 @test "disabled website details expose enable and retain maintenance settings" {
