@@ -120,7 +120,7 @@ jobs:
       matrix:
         ubuntu: ['24.04', '26.04']
     outputs:
-      stable: ${{ steps.build.outputs.stable }}
+      tag: ${{ steps.build.outputs.tag }}
     env:
       UBUNTU_VERSION: ${{ matrix.ubuntu }}
     steps:
@@ -133,10 +133,22 @@ jobs:
         shell: bash
         run: |
           version=0~vdm-next
-          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          tag=
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=$GITHUB_REF_NAME
+          elif [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/master ]]; then
+            subject=$(git log -1 --format=%s)
+            if [[ $subject =~ ^Release\ OctoLeo\ package\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              tag=${BASH_REMATCH[1]}
+            fi
+          fi
+          if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/master
-            version=${GITHUB_REF_NAME#v}
-            echo "stable=true" >> "$GITHUB_OUTPUT"
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+            fi
+            version=${tag#v}
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
           bash scripts/build-vdm-deb.sh 0~vdm-baseline "$UBUNTU_VERSION" baseline
           bash scripts/build-vdm-deb.sh "$version" "$UBUNTU_VERSION" release
@@ -152,7 +164,7 @@ jobs:
           OCTOJOOM_TEST_SCRIPT="$bin/octojoom" timeout --signal=TERM --kill-after=30s 12m bash tests/integration/clone.sh
           OCTOJOOM_TEST_SCRIPT="$bin/octojoom" timeout --signal=TERM --kill-after=30s 12m bash tests/integration/migration.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_type == 'tag'
+        if: steps.build.outputs.tag != ''
         with:
           name: octojoom-ubuntu-${{ matrix.ubuntu }}-amd64
           path: release/*
@@ -164,9 +176,7 @@ jobs:
     if: >-
       github.server_url == 'https://github.com' &&
       github.repository == 'octoleo/octojoom' &&
-      github.event_name == 'push' && github.ref_type == 'tag' &&
-      needs.vdm-package.outputs.stable == 'true' &&
-      vars.VDM_PACKAGES_URL != ''
+      github.event_name == 'push' && needs.vdm-package.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: vdm-packages
@@ -188,10 +198,11 @@ jobs:
           path: release
       - name: Upload and verify anonymous downloads
         env:
+          RELEASE_TAG: ${{ needs.vdm-package.outputs.tag }}
           VDM_PACKAGES_URL: ${{ vars.VDM_PACKAGES_URL }}
           VDM_PACKAGES_USER: ${{ vars.VDM_PACKAGES_USER }}
           VDM_PACKAGES_TOKEN: ${{ secrets.VDM_PACKAGES_TOKEN }}
-        run: bash scripts/publish-vdm-debs.sh octojoom "$GITHUB_REF_NAME" release verified
+        run: bash scripts/publish-vdm-debs.sh octojoom "$RELEASE_TAG" release verified
       - name: Attest the published bytes
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
@@ -209,7 +220,7 @@ jobs:
 
   vdm-install:
     name: Verify signed APT upgrade on Ubuntu ${{ matrix.ubuntu }}
-    needs: vdm-publish
+    needs: [vdm-package, vdm-publish]
     runs-on: ubuntu-${{ matrix.ubuntu }}
     timeout-minutes: 15
     strategy:
@@ -221,6 +232,7 @@ jobs:
           - ubuntu: '26.04'
             suite: resolute
     env:
+      RELEASE_TAG: ${{ needs.vdm-package.outputs.tag }}
       VDM_PACKAGES_URL: ${{ vars.VDM_PACKAGES_URL }}
       UBUNTU_VERSION: ${{ matrix.ubuntu }}
       SUITE: ${{ matrix.suite }}
@@ -235,7 +247,7 @@ jobs:
       - name: Verify the signed feed and upgrade the installed package
         shell: bash
         run: |
-          version=${GITHUB_REF_NAME#v}
+          version=${RELEASE_TAG#v}
           bash scripts/build-vdm-deb.sh 0~vdm-baseline "$UBUNTU_VERSION" baseline
           sudo env VDM_PACKAGES_URL="$VDM_PACKAGES_URL" bash scripts/configure-vdm-apt.sh
           sudo apt-get update
@@ -247,3 +259,31 @@ jobs:
           mkdir downloaded
           (cd downloaded && apt-get download "octojoom=$version")
           cmp release/*.deb downloaded/*.deb
+
+  vdm-release:
+    name: Publish verified Ubuntu packages on GitHub
+    needs: [vdm-package, vdm-install]
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.vdm-package.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: octojoom-ubuntu-*-amd64
+          merge-multiple: true
+          path: release
+      - name: Create the release on the tested commit
+        shell: bash
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+            --notes "Ubuntu AMD64 packages verified through the signed OctoLeo APT feed." release/*
