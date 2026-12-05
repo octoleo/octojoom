@@ -375,7 +375,7 @@ UPDATE oj_marker SET value = 'clone-${RUN_ID}' WHERE id = 1;
 SQL
 timeout 10s "${DOCKER_BIN}" exec "${CLONE_WEB}" sh -c 'printf clone-only > /var/www/html/.clone-only'
 [ ! -e "${SOURCE_PROJECT}/joomla/.clone-only" ] || die 'A clone file write changed the source.'
-web_probe "${SOURCE_WEB}" "${RUN_ID}" "${SOURCE_DB}:3306"
+wait_until 'restarted source Apache/PHP database probe' web_probe "${SOURCE_WEB}" "${RUN_ID}" "${SOURCE_DB}:3306"
 web_probe "${CLONE_WEB}" "clone-${RUN_ID}" "${CLONE_DB}:3306"
 timeout 45s "${DOCKER_BIN}" stop --time 30 "${SOURCE_DB}" >/dev/null
 [ "$(container_running "${SOURCE_DB}")" = false ] || die 'The source database did not stop.'
@@ -384,7 +384,7 @@ pass 'clone writes are independent and the clone remains usable with the source 
 
 timeout 30s "${DOCKER_BIN}" start "${SOURCE_DB}" >/dev/null
 wait_until 'restarted source MariaDB' database_ready "${SOURCE_DB}"
-web_probe "${SOURCE_WEB}" "${RUN_ID}" "${SOURCE_DB}:3306"
+wait_until 'restarted source Apache/PHP database probe' web_probe "${SOURCE_WEB}" "${RUN_ID}" "${SOURCE_DB}:3306"
 web_hashes >"${WORK}/source-web.after.sha256"
 cmp "${WORK}/source-web.sha256" "${WORK}/source-web.after.sha256" || die 'The source site content changed.'
 cmp "${WORK}/source-compose.before" "${SOURCE_YML}" || die 'The source Compose file changed.'
