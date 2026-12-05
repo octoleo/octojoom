@@ -189,8 +189,8 @@ jobs:
       - name: Upload and verify anonymous downloads
         env:
           VDM_PACKAGES_URL: ${{ vars.VDM_PACKAGES_URL }}
-          VDM_PACKAGES_USER: ${{ vars.VDM_PACKAGES_USE || vars.VDM_PACKAGES_USER }}
-          VDM_PACKAGES_TOKEN: ${{ secrets.VDM_PACKAGES_TOKE || secrets.VDM_PACKAGES_TOKEN }}
+          VDM_PACKAGES_USER: ${{ vars.VDM_PACKAGES_USER }}
+          VDM_PACKAGES_TOKEN: ${{ secrets.VDM_PACKAGES_TOKEN }}
         run: bash scripts/publish-vdm-debs.sh octojoom "$GITHUB_REF_NAME" release verified
       - name: Attest the published bytes
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
