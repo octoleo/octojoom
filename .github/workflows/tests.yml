@@ -113,7 +113,6 @@ jobs:
   vdm-package:
     if: github.server_url == 'https://github.com'
     name: Test the installed DEB on Ubuntu ${{ matrix.ubuntu }}
-    needs: [lint, test, docker-integration, migration-integration]
     runs-on: ubuntu-${{ matrix.ubuntu }}
     timeout-minutes: 40
     strategy:
@@ -161,7 +160,7 @@ jobs:
 
   vdm-publish:
     name: Publish to OctoLeo APT
-    needs: vdm-package
+    needs: [vdm-package, lint, test, docker-integration, migration-integration]
     if: >-
       github.server_url == 'https://github.com' &&
       github.repository == 'octoleo/octojoom' &&
