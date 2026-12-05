@@ -8,7 +8,7 @@ ubuntu=$2
 output=$3
 [[ $ubuntu == 24.04 || $ubuntu == 26.04 ]]
 case "$version" in
-    0~vdm-test | 0~vdm-next) ;;
+    0~vdm-baseline | 0~vdm-next) ;;
     *)
         [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
         [[ $version == "$(sed -nE "s/^(_VERSION|PROGRAM_VERSION|VERSION)=['\"]([0-9]+\.[0-9]+\.[0-9]+)['\"]$/\2/p" src/octojoom)" ]] || {

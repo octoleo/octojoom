@@ -138,11 +138,11 @@ jobs:
             version=${GITHUB_REF_NAME#v}
             echo "stable=true" >> "$GITHUB_OUTPUT"
           fi
-          bash scripts/build-vdm-deb.sh 0~vdm-test "$UBUNTU_VERSION" baseline
+          bash scripts/build-vdm-deb.sh 0~vdm-baseline "$UBUNTU_VERSION" baseline
           bash scripts/build-vdm-deb.sh "$version" "$UBUNTU_VERSION" release
           sudo apt-get update
           sudo apt-get install -y "$PWD"/baseline/*.deb
-          test "$(dpkg-query -W -f='${Version}' octojoom)" = 0~vdm-test
+          test "$(dpkg-query -W -f='${Version}' octojoom)" = 0~vdm-baseline
           sudo apt-get install -y "$PWD"/release/*.deb
           test "$(dpkg-query -W -f='${Version}' octojoom)" = "$version"
       - name: Exercise the installed application
@@ -236,11 +236,11 @@ jobs:
         shell: bash
         run: |
           version=${GITHUB_REF_NAME#v}
-          bash scripts/build-vdm-deb.sh 0~vdm-test "$UBUNTU_VERSION" baseline
+          bash scripts/build-vdm-deb.sh 0~vdm-baseline "$UBUNTU_VERSION" baseline
           sudo env VDM_PACKAGES_URL="$VDM_PACKAGES_URL" bash scripts/configure-vdm-apt.sh
           sudo apt-get update
           sudo apt-get install -y "$PWD"/baseline/*.deb
-          test "$(dpkg-query -W -f='${Version}' octojoom)" = 0~vdm-test
+          test "$(dpkg-query -W -f='${Version}' octojoom)" = 0~vdm-baseline
           apt-cache policy octojoom | grep -F "${VDM_PACKAGES_URL%/}/api/packages/octoleo/debian $SUITE/main amd64 Packages"
           sudo apt-get install -y --only-upgrade "octojoom=$version"
           test "$(dpkg-query -W -f='${Version}' octojoom)" = "$version"

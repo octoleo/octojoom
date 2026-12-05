@@ -14,6 +14,7 @@ tag=$2
 assets=$3
 verified=$4
 version=${tag#v}
+: "${VDM_PACKAGES_URL:?Set the Gitea HTTPS origin}"
 origin=${VDM_PACKAGES_URL%/}
 owner=${GITHUB_REPOSITORY_OWNER:?}
 [[ $package =~ ^[a-z0-9][a-z0-9.+-]+$ && $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Expected a Debian package name and stable release tag."
@@ -89,5 +90,5 @@ done
 
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     printf '\nRelease %s · Commit %s · [Workflow run](%s/%s/actions/runs/%s)\n' \
-        "$tag" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >>"$GITHUB_STEP_SUMMARY"
+        "$tag" "${GITHUB_SHA:?}" "${GITHUB_SERVER_URL:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" >>"$GITHUB_STEP_SUMMARY"
 fi
