@@ -111,6 +111,7 @@ jobs:
         run: timeout --signal=TERM --kill-after=30s 12m bash tests/integration/migration.sh
 
   vdm-package:
+    if: github.server_url == 'https://github.com'
     name: Test the installed DEB on Ubuntu ${{ matrix.ubuntu }}
     needs: [lint, test, docker-integration, migration-integration]
     runs-on: ubuntu-${{ matrix.ubuntu }}
