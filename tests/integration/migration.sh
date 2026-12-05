@@ -10,7 +10,7 @@ set -e -o pipefail
 # Application functions intentionally use unset globals; do not enable nounset.
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT="${TEST_DIR}/../../src/octojoom"
+SCRIPT="${OCTOJOOM_TEST_SCRIPT:-${TEST_DIR}/../../src/octojoom}"
 JOOMLA_IMAGE='joomla:5.4.9-php8.3-apache'
 MARIADB_IMAGE='mariadb:11.4.12'
 

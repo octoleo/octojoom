@@ -6,7 +6,7 @@
 # shellcheck disable=SC2030,SC2031
 
 # The most recent program version.
-_VERSION="3.9.2"
+_VERSION="3.9.3"
 _V="3.9"
 
 # Bash version required
@@ -4110,6 +4110,10 @@ function resetPersistentJoomlaVolumes() {
 
 # make an update
 function runUpdate() {
+  if [[ $0 -ef /usr/bin/octojoom ]] && dpkg-query -S /usr/bin/octojoom >/dev/null 2>&1; then
+    printf '%s\n' 'This installation is managed by APT. Use apt to upgrade or remove octojoom.' >&2
+    return 1
+  fi
   # we need sudo permissions
   if getInputYesNo "${USER^}, to update ${PROGRAM_NAME} we need sudo privileges." \
       "Give sudo Privileges" 8 112; then
@@ -4172,6 +4176,10 @@ function removeOctojoomDirectory() {
 
 # make an uninstall
 function runUninstall() {
+  if [[ $0 -ef /usr/bin/octojoom ]] && dpkg-query -S /usr/bin/octojoom >/dev/null 2>&1; then
+    printf '%s\n' 'This installation is managed by APT. Use apt to upgrade or remove octojoom.' >&2
+    return 1
+  fi
   # little notice
   showNotice "We have three uninstall options: 1) Complete. 2) Just Script. 3) Make your selection."
   # first safety check
