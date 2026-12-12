@@ -267,8 +267,7 @@ JSON
     if [ "$kind" = compose ]; then
       cp "$directory/docker-compose.yml" "$SANDBOX/replacement"
     else
-      cp "$VDM_REPO_PATH/joomla/.env" "$directory/.env"
-      cp "$directory/.env" "$SANDBOX/replacement"
+      cp "$VDM_REPO_PATH/joomla/.env" "$SANDBOX/replacement"
     fi
     printf '\n# replacement marker\n' >>"$SANDBOX/replacement"
     VDM_INPUT_FILE="$SANDBOX/replacement"
@@ -296,11 +295,39 @@ JSON
       cp "$SANDBOX/reset" "$directory/docker-compose.yml"
     else
       assert_file_contains "$directory/.env" 'replacement marker'
+      refute_file_contains "$VDM_REPO_PATH/joomla/.env" 'replacement marker'
     fi
   done
   assert_equal "$(grep -c ' up -d --no-deps joomlaalpha$' "$STUB_DIR/config-calls")" 2
   assert_file_contains "$STUB_DIR/config-calls" "--project-directory $directory ps"
   refute_file_contains "$STUB_DIR/config-calls" ' up -d --no-deps mariadbalpha'
+}
+
+@test "configuration: failed refresh restores the shared fallback and first-time creation needs no shared file" {
+  local directory="$VDM_REPO_PATH/joomla/available/jobs.example.test" shared="$VDM_REPO_PATH/joomla/.env"
+  mkdir -p "$directory"
+  printf 'services:\n  queue:\n    image: busybox\n' > "$directory/compose.yaml"
+  printf 'APP=shared\n' > "$shared"
+  VDM_CONTAINER_TYPE=joomla VDM_CONTAINER=jobs.example.test VDM_ACTION=replace
+  VDM_CONFIG_KIND=env VDM_INPUT_FILE="$SANDBOX/job.env"
+  printf 'APP=private\n' > "$VDM_INPUT_FILE"
+  runContainerCompose() {
+    case " $* " in
+      *' config --services '*|*' ps '*) printf 'queue\n';;
+      *' config '*) printf 'name: jobs\n';;
+      *' up '*) printf '%s\n' "$1" >> "$STUB_DIR/refresh"; [ "$1" != "$directory/.env" ] || return 9;;
+    esac
+  }
+  run cliConfiguration
+  assert_status 9
+  refute_file_exists "$directory/.env"
+  assert_equal "$(cat "$shared")" 'APP=shared'
+  assert_equal "$(cat "$STUB_DIR/refresh")" "$(printf '%s\n' "$directory/.env" "$shared")"
+  rm "$shared"
+  runContainerCompose() { [[ " $* " == *' ps '* ]] || printf 'name: jobs\n'; }
+  run cliConfiguration
+  assert_success
+  cmp "$directory/.env" "$VDM_INPUT_FILE"
 }
 
 @test "configuration: stopped sites stay stopped and failed running updates restore previous content" {

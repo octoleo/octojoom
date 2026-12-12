@@ -134,13 +134,13 @@ Each new feature extends these same handlers and completion discovery.
 | Joomla → Bulk setup | `joomla bulk` | domain, subdomain prefix; optional `--number` (2–99) and setup choices | Same bulk generator; individual deployment outcomes |
 | Joomla → Website Information | `joomla list`, `info` | `info`: `--container`; list: optional `--short`, `--version-prefix` | Inventory/details; available website names |
 | Joomla → Deploy Joomengine Playground packages | `joomla playground` | `--action inspect --file` or `--action deploy --file` with `--target new --key --domain` or `--target current --container --confirm yes` | [Inspect, launch or replace a site, with backup choices](PLAYGROUND-DEPLOY.md) |
-| Selected website lifecycle | `joomla start`, `stop`, `restart`, `redeploy` | `--container`; optional service where supported | Preserves enabled state; affected services/status |
+| Selected project lifecycle | `joomla start`, `stop`, `restart`, `redeploy` | `--container` with optional `--service` | Operates on the selected project or service and preserves enabled state |
 | Existing enable/disable | `joomla` or `openssh`, `enable` / `disable` | `--container` | Original enable/disable semantics and status |
-| Existing all-enabled start/stop | `joomla` or `openssh`, `up` / `down` | No individual target | Original batch behavior and status |
+| Start or remove containers | `joomla` or `openssh`, `up` / `down` | Optional `--container` with optional `--service` | Without a target, operates on all enabled projects. A missing target returns an error. |
 | Selected website logs | `joomla logs` | `--container`; optional `--service`, `--tail`, `--follow` | Raw log stream/status; services and options |
 | Selected website directory | `joomla path` | `--container` | Resolved actual host path; named volumes explain unavailable host paths |
 | Selected website browser/folder actions | `joomla open` | `--container --action website|admin|viewer|mail|directory` | Explicitly requested native opener |
-| Selected website container terminal | `joomla shell`, `exec` | `--container`; shell needs TTY, exec takes literal argv after `--` | Native terminal/child output and status |
+| Container terminal | `joomla shell`, `exec` | `--container` with optional `--service` | Shell needs a TTY. Exec takes literal arguments after `--` and returns the command status. |
 | Selected website permission repair | `joomla permissions` | `--container`; optional numeric `--uid` and `--gid` together | Actual root; original file/directory permission helpers |
 | Selected website → Change data persistence | `joomla persistence` | `--container`; `--action status|set`, independent `--persistence true|false` and `--db-persistence true|false` | Inspect storage or copy between project folders and Docker named volumes; preserve data and prior running state |
 | Clone container / project folder | `joomla clone`, `clonefiles` | Clone source container and destination identity; folder clone source `--project` and destination `--target-project` | Existing clone path and collision checks |
@@ -165,7 +165,7 @@ Each new feature extends these same handlers and completion discovery.
 | Traefik / Portainer → Setup | `traefik setup`, `portainer setup` | domain; HTTPS requires secure email for Traefik, optional Cloudflare token | Existing templates; explicit `--enable` |
 | Traefik → Prepare local HTTPS | `traefik update` | none | Preserves existing proxy settings, prepares missing local HTTPS support; a stopped proxy stays stopped |
 | Traefik / Portainer lifecycle | respective `enable`, `disable`, `delete` | Type/task | Original singleton service behavior |
-| Expert Compose/ENV edit | existing `edit` task (TTY); automation uses `config` | `--action path|read|replace`, `--config-kind compose|env`, replacement `--file` | Docker Compose reads application variables and validates the replacement. Octojoom backs up the previous file and refreshes previously running services still defined in the same project. Renamed or previously unreadable projects can be deployed separately. |
+| Expert Compose/ENV edit | existing `edit` task (TTY); automation uses `config` | `--action path|read|replace`, `--config-kind compose|env`, replacement `--file` | With `--container`, replacing the environment writes the project’s own `.env`. Docker Compose validates the project configuration. Octojoom backs up the previous file and refreshes previously running services still defined in the same project. Renamed or previously unreadable projects can be deployed separately. |
 | Settings → Edit Config | `settings config` | same config actions; global `.env` | Literal ENV validation; no shell execution |
 | Settings → Basic/expert mode | `settings mode` | `--mode basic|expert` | Same `setMode` persistence |
 | Settings → Paths/help/about/report issue | `settings paths`, `help`, `about`, `issues` | None | Read-only text/link output; no implicit browser launch |

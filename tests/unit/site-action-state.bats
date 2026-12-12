@@ -101,3 +101,56 @@ SH
   assert_success
   assert_equal "$output" 'enabled first.vdm.dev'
 }
+
+@test "up and down respect explicit project and service selection and ignore unrelated YAML in batches" {
+  local type action base
+  for type in joomla openssh; do
+    base="$VDM_REPO_PATH/$type/available"
+    mkdir -p "$base/n8n" "$base/n8n_local"
+    touch "$base/n8n/compose.yaml" "$base/n8n/config.yml" "$base/n8n/compose.yml" "$base/n8n_local/docker-compose.yaml"
+    link_enabled "$type" n8n
+    link_enabled "$type" n8n_local
+    for action in up down; do
+      : > "$STUB_DIR/commands.log"
+      run_octojoom --type "$type" --task "$action" --container missing --non-interactive
+      assert_failure
+      refute_command '^docker compose '
+      run_octojoom --type "$type" --task "$action" --container n8n --service worker --non-interactive
+      assert_success
+      assert_command "^docker compose .*n8n/compose.yaml $action.* -- worker$"
+      refute_command '^docker compose .*n8n_local/'
+    done
+    : > "$STUB_DIR/commands.log"
+    run_octojoom --type "$type" --task up --non-interactive
+    assert_success
+    assert_command '^docker compose .*n8n/compose.yaml up -d$'
+    assert_command '^docker compose .*n8n_local/docker-compose.yaml up -d$'
+    assert_equal "$(grep -c '^docker compose .* up -d$' "$STUB_DIR/commands.log")" 2
+  done
+}
+
+@test "custom Compose projects keep service selection and exported application variables across commands" {
+  local directory="$VDM_REPO_PATH/joomla/available/n8n_local" action
+  mkdir -p "$directory" "$VDM_SRC_PATH"
+  printf 'GENERIC_TIMEZONE=Africa/Windhoek\n' > "$VDM_SRC_PATH/.env"
+  printf 'services:\n  worker:\n    image: ${WORKER_IMAGE:?}\n' > "$directory/compose.yml"
+  link_enabled joomla n8n_local
+  export WORKER_IMAGE=busybox
+  hook_command docker <<'SH'
+[ "$WORKER_IMAGE" = busybox ] || exit 13
+SH
+  run_octojoom --type joomla --task list --short --non-interactive
+  assert_success
+  assert_output_contains n8n_local
+  local -a target=(--type joomla --container n8n_local --service worker --non-interactive)
+  for action in start restart redeploy stop logs; do
+    run_octojoom "${target[@]}" --task "$action"
+    assert_success
+  done
+  run_octojoom "${target[@]}" --task exec -- pwd
+  assert_success
+  for action in 'up -d --no-deps' 'restart --no-deps' 'up -d --force-recreate --no-deps' 'stop' 'exec -T'; do
+    assert_command "^docker compose .*n8n_local/compose.yml $action -- worker( pwd)?$"
+  done
+  assert_command '^docker compose .* logs --tail 100 -- worker$'
+}

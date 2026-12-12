@@ -109,10 +109,16 @@ PlantUML, n8n, and other applications registered in the Joomla inventory.
 Compose receives the calling shell's application variables. For Octojoom's two
 host paths, `VDM_PROJECT_PATH` and `VDM_REPO_PATH`, a value in the project's
 effective environment file takes precedence over the Octojoom host default.
-These commands require an enabled site, preserve that state and do not remove volumes or
-implicitly pull newer images. Existing `up` and `down` tasks still operate on all
-enabled sites. Enable/disable retain their original platform behavior; a failed
-enable may leave the site enabled even though services could not start.
+Use `--container` to select an enabled project and add `--service` to target one
+service. For example, this restarts only the worker in a custom stack.
+
+```bash
+octojoom --type joomla --task restart --container n8n_local --service worker --non-interactive
+```
+
+The same selection works with `up` and `down`. Without a selection, those two
+commands operate on all enabled projects. A missing project returns an error.
+Enable and disable apply to whole projects.
 
 Logs default to the latest 100 lines of all services. `--service` selects a
 configured service; `--tail` adjusts the line count and `--follow` follows live
@@ -122,7 +128,9 @@ Native Compose failures propagate their status.
 `--task open --action website|admin|viewer|mail|directory` explicitly launches
 the matching platform application. `--task shell` requires an interactive
 terminal. `--task exec -- COMMAND ARGS...` passes a literal native argument array
-to the selected service at its document root, without shell reconstruction.
+to the selected service. Both commands use the Joomla document root when known
+for that service. Other services keep their own working directory. Use
+`--service` to choose among multiple services without a Joomla default.
 `--task permissions` repairs modes using the original Joomla helpers at the
 selected bind-mounted root; optional `--uid` and `--gid` together request an
 ownership change. Headless permission repair uses noninteractive sudo.
@@ -162,12 +170,15 @@ described above. They do not wrap or change the Compose progress display.
 
 ## Read and isolation rules
 
-- Inventory is `joomla/available/*/docker-compose.yml`.
-- A site `.env` replaces the shared Joomla `.env`, matching Compose selection.
-- Inspection never sources ENV or prints resolved Compose containing secrets.
-- Each selected-site Compose invocation removes inherited exports for referenced
-  variables, including custom default expressions, before reading the effective
-  ENV. Shell expressions are never evaluated by Octojoom.
+- Each directory under `joomla/available/` can be a project, including local
+  names like `n8n`. Octojoom selects the first existing file in Compose order
+  (`compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml`).
+- A project reads its own `.env` when present and falls back to `joomla/.env`.
+  With `--container`, `config --config-kind env --action replace` writes a
+  private file. Omit `--container` to replace the shared file.
+- Inventory, logs, exec and shell inherit the same application variables as
+  start and restart. Migration and data operations isolate saved values from
+  shell overrides. Octojoom never sources project environment files.
 - Compose JSON with optional `jq` supplies structured inspection of custom YAML.
   Without it, bounded readers recognize original Octojoom block formatting;
   unsupported facts remain unknown while the site and lifecycle stay available.
