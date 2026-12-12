@@ -2011,7 +2011,7 @@ function joomla__TRuST__setup() {
   # ask if we should continue to enable
   if joomlaSetupBoolean VDM_ENABLE "Would you also like to enable this ${VDM_CONTAINER_TYPE^} container" "Enable Container" defaultno; then
     # Setup has already written and tested this site's PHP configuration.
-    joomlaLinkAndStartSite "${VDM_SUBDOMAIN}.${VDM_DOMAIN}" || return $?
+    linkAndStartProject "${VDM_SUBDOMAIN}.${VDM_DOMAIN}" || return $?
   fi
   # display the configurations
   if [ "${OCTOJOOM_NON_INTERACTIVE:-false}" != true ]; then showJoomlaConfigDetails; fi
@@ -3764,77 +3764,28 @@ EOF
 }
 
 #####################################################################################################################VDM
-######################################## EDIT JOOMLA
-function joomla__TRuST__edit() {
-  # check if this type have available containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/available/"; then
-    showError "The path ${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/ does not exist or is empty, first run a ${VDM_CONTAINER_TYPE^} setup."
-  else
-    # set some local variables
-    local vdm_edit_me
-    local container
-    # list containers... and allow selection to edit
-    container=$(getSelectedDirectory "Select a container to manually edit the docker-composer.yml file.\n[Only continue if you know what your doing!]" \
-      "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/" '' "Edit ${VDM_CONTAINER_TYPE^} Container") || return 0
-    # check that we have something, else return to main menu
-    if [ ${#container} -ge 1 ]; then
-      # add the parent dir back
-      vdm_edit_me="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${container}/docker-compose.yml"
-      # check if this docker-composer.yml exist
-      if [ -f "${vdm_edit_me}" ]; then
-        # give little heads-up
-        showNotice "${USER^}, to save the changes you've made or to just close the file again press:\n\n[ctrl+x] with nano on ubuntu." 13
-        # lets open the file with nano for now
-        "${EDITOR:-nano}" "${vdm_edit_me}" || return $?
-        # if this container is enabled ask if it should be redeployed
-        if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" ] &&
-          (whiptail --yesno "Would you like to re-deploy the (${container}) container that you opened to edit?" \
-            --title "Re-Deploy Container" --backtitle "${BACK_TITLE}" 8 112); then
-          # we set the container details
-          export VDM_CONTAINER="${container}"
-          # then we enable it
-          enableContainer "${VDM_CONTAINER_TYPE}"
-        fi
-      fi
-    fi
+######################################## EDIT JOOMLA AND OPENSSH
+function editComposeProject() {
+  local site file directory="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE"
+  site=$(getSelectedDirectory "Select a project to edit." "$directory/available/" '' \
+    "Edit ${VDM_CONTAINER_TYPE^} Container") || return 0
+  [ -n "$site" ] || return 0
+  file=$(composeProjectFile "$directory/available/$site") || return 1
+  showNotice "${USER^}, to save the changes you've made or to just close the file again press:\n\n[ctrl+x] with nano on ubuntu." 13
+  "${EDITOR:-nano}" "$file" || return $?
+  if [ -d "$directory/enabled/$site" ] &&
+    whiptail --yesno "Would you like to re-deploy the ($site) container that you opened to edit?" \
+      --title "Re-Deploy Container" --backtitle "$BACK_TITLE" 8 112; then
+    VDM_CONTAINER="$site" enableContainer "$VDM_CONTAINER_TYPE"
   fi
 }
 
-#####################################################################################################################VDM
-######################################## EDIT OPENSSH
+function joomla__TRuST__edit() {
+  editComposeProject
+}
+
 function openssh__TRuST__edit() {
-  # check if this type have available containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/available/"; then
-    showError "The path ${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/ does not exist or is empty, first run a ${VDM_CONTAINER_TYPE^} setup."
-  else
-    # set some local variables
-    local vdm_edit_me
-    local container
-    # list containers... and allow selection to edit
-    container=$(getSelectedDirectory "Select a container to manually edit the docker-composer.yml file.\n[Only continue if you know what your doing!]" \
-      "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/" '' "Edit ${VDM_CONTAINER_TYPE^} Container")
-    # check that we have something, else return to main menu
-    if [ ${#container} -ge 1 ]; then
-      # add the parent dir back
-      vdm_edit_me="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${container}/docker-compose.yml"
-      # check if this docker-composer.yml exist
-      if [ -f "${vdm_edit_me}" ]; then
-        # give little heads-up
-        showNotice "${USER^}, to save the changes you've made or to just close the file again press:\n\n[ctrl+x] with nano on ubuntu." 13
-        # lets open the file with nano for now
-        "${EDITOR:-nano}" "${vdm_edit_me}" || return $?
-        # if this container is enabled ask if it should be redeployed
-        if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" ] &&
-          (whiptail --yesno "Would you like to re-deploy the (${container}) container that you opened to edit?" \
-            --title "Re-Deploy Container" --backtitle "${BACK_TITLE}" 8 112); then
-          # we set the container details
-          export VDM_CONTAINER="${container}"
-          # then we enable it
-          enableContainer "${VDM_CONTAINER_TYPE}"
-        fi
-      fi
-    fi
-  fi
+  editComposeProject
 }
 
 #####################################################################################################################VDM
@@ -4027,6 +3978,15 @@ function runComposeProgress() {
 Configuration: $compose_file" runComposeActivity "$@"
 }
 
+# Match Compose's default file order. Other YAML files belong to the application.
+function composeProjectFile() {
+  local file
+  for file in "$1"/{compose.yaml,compose.yml,docker-compose.yml,docker-compose.yaml}; do
+    if [ -f "$file" ]; then printf '%s\n' "$file"; return 0; fi
+  done
+  return 1
+}
+
 function runContainerCompose() {
   local env_file="${1:-}"
   local compose_file="${2:-}"
@@ -4056,141 +4016,40 @@ function runContainerCompose() {
 }
 
 # Start one prepared Compose project, using its own environment if present.
-function joomlaLinkAndStartSite() {
-  local site="$1" directory="${VDM_REPO_PATH}/joomla" env_file
+function linkAndStartProject() {
+  local site="$1" directory="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE" env_file compose
+  isSafeProjectName "$site" || return 17
+  compose=$(composeProjectFile "$directory/available/$site") || return 1
   mkdir -p "$directory/enabled" || return $?
   if [ ! -e "$directory/enabled/$site" ]; then
     ln -s "$directory/available/$site" "$directory/enabled/$site" || return $?
   fi
-  env_file=$(getContainerEnvFile joomla "$site" enabled) || return $?
-  runContainerCompose "$env_file" "$directory/enabled/$site/docker-compose.yml" up -d
+  env_file=$(getContainerEnvFile "$VDM_CONTAINER_TYPE" "$site" enabled) || return $?
+  runContainerCompose "$env_file" "$directory/enabled/$site/${compose##*/}" up -d
+}
+
+function enableComposeProjects() {
+  local selection site
+  local -a projects
+  if ! hasDirectories "$VDM_CONTAINER_TYPE/available/"; then
+    showError "There are no ${VDM_CONTAINER_TYPE^} containers available."
+    return 1
+  fi
+  selection=$(getSelectedDirectories "Select container/s to enable." \
+    "$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/available/" "Enable ${VDM_CONTAINER_TYPE^} Containers") || return $?
+  unset VDM_CONTAINER
+  read -r -a projects <<< "$selection"
+  for site in "${projects[@]}"; do
+    linkAndStartProject "${site//\"/}" || return $?
+  done
 }
 
 function joomla__TRuST__enable() {
-  if [ -n "${VDM_CONTAINER:-}" ] && ! isValidDomain "${VDM_CONTAINER}"; then
-    showError "The container identifier (${VDM_CONTAINER}) is invalid."
-    unset VDM_CONTAINER
-    return 1
-  fi
-  # check if this type have available containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/available/"; then
-    showError "The path ${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/ does not exist or is empty, first run a ${VDM_CONTAINER_TYPE^} setup."
-    return 1
-  elif [ ${#VDM_CONTAINER} -ge 1 ]; then
-    # this means we have a single already selected container to enable if it exists
-    if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${VDM_CONTAINER}" ]; then
-      joomlaLinkAndStartSite "$VDM_CONTAINER" || {
-        local compose_status=$?
-        unset VDM_CONTAINER
-        return "${compose_status}"
-      }
-    else
-      showError "The (${VDM_CONTAINER}) container does not exist."
-      unset VDM_CONTAINER
-      return 1
-    fi
-    # always unset after
-    VDM_CONTAINER=''
-    unset VDM_CONTAINER
-  else
-    # set some local variables
-    local vdm_enable_me
-    local container
-    # create the folder as needed
-    mkdir -p "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/" || return $?
-    # get containers to enable
-    vdm_enable_me=$(getSelectedDirectories "Select container/s to enable." \
-      "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/" "Enable ${VDM_CONTAINER_TYPE^} Containers")
-    # check that we have something, else return to main menu
-    if [ ${#vdm_enable_me} -ge 1 ]; then
-      # convert the string to and array
-      IFS=' ' read -r -a vdm_enable_me_array <<<"${vdm_enable_me[@]}"
-      # loop over the directories to build the
-      for containered in "${vdm_enable_me_array[@]}"; do
-        # remove the " from the string
-        container="${containered//\"/}"
-        joomlaLinkAndStartSite "$container" || return $?
-      done
-    fi
-  fi
+  enableComposeProjects
 }
 
-#####################################################################################################################VDM
-######################################## ENABLE OPENSSH
 function openssh__TRuST__enable() {
-  if [ -n "${VDM_CONTAINER:-}" ] && ! isValidDomain "${VDM_CONTAINER}"; then
-    showError "The container identifier (${VDM_CONTAINER}) is invalid."
-    unset VDM_CONTAINER
-    return 1
-  fi
-  # check if this type have available containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/available/"; then
-    showError "The path ${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/ does not exist, first run a ${VDM_CONTAINER_TYPE} setup."
-    return 1
-  elif [ ${#VDM_CONTAINER} -ge 1 ]; then
-    # this means we have a single already selected container to enable if it exists
-    if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${VDM_CONTAINER}" ]; then
-      # create the folder as needed
-      mkdir -p "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/" || return $?
-      # create the soft lin
-      [ -e "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}" ] || {
-        ln -s "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${VDM_CONTAINER}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}" || return $?
-      }
-      # set some local variables
-      local evn_file
-      # check if image has its own env file also
-      evn_file=''
-      # shellcheck disable=SC2015
-      [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is started
-      runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/docker-compose.yml" up -d || {
-        local compose_status=$?
-        unset VDM_CONTAINER
-        return "${compose_status}"
-      }
-    else
-      showError "The (${VDM_CONTAINER}) container does not exist."
-      unset VDM_CONTAINER
-      return 1
-    fi
-    # always unset after
-    VDM_CONTAINER=''
-    unset VDM_CONTAINER
-  else
-    # set some local variables
-    local vdm_enable_me
-    local container
-    local evn_file
-    # create the folder as needed
-    mkdir -p "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/" || return $?
-    # get containers to enable
-    vdm_enable_me=$(getSelectedDirectories "Select container/s to enable." \
-      "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/" "Enable ${VDM_CONTAINER_TYPE^} Containers")
-    # check that we have something, else return to main menu
-    if [ ${#vdm_enable_me} -ge 1 ]; then
-      # convert the string to and array
-      IFS=' ' read -r -a vdm_enable_me_array <<<"${vdm_enable_me[@]}"
-      # loop over the directories to build the
-      for containered in "${vdm_enable_me_array[@]}"; do
-        # remove the " from the string
-        container="${containered//\"/}"
-        # create the soft link
-        [ -e "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" ] || {
-          ln -s "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${container}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" || return $?
-        }
-        # check if image has its own env file also
-        evn_file=''
-        # shellcheck disable=SC2015
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/.env" || {
-          [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-        }
-        # make sure the docker image is started
-        runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/docker-compose.yml" up -d || return $?
-      done
-    fi
-  fi
+  enableComposeProjects
 }
 
 #####################################################################################################################VDM
@@ -4238,137 +4097,35 @@ function portainer__TRuST__enable() {
 }
 
 #####################################################################################################################VDM
-######################################## DISABLE JOOMLA
-function joomla__TRuST__disable() {
-  if [ -n "${VDM_CONTAINER:-}" ] && ! isValidDomain "${VDM_CONTAINER}"; then
-    showError "The container identifier (${VDM_CONTAINER}) is invalid."
-    unset VDM_CONTAINER
-    return 1
+######################################## DISABLE JOOMLA AND OPENSSH
+function disableComposeProjects() {
+  local selection site compose env_file directory="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/enabled"
+  local -a projects
+  if ! hasDirectories "$VDM_CONTAINER_TYPE/enabled/" ||
+    [[ -n ${VDM_CONTAINER:-} && ! -d $directory/$VDM_CONTAINER ]]; then
+    showError "No matching ${VDM_CONTAINER_TYPE^} containers are enabled."
+    return 0
   fi
-  # check if this type has enabled containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/enabled/"; then
-    showError "There are no ${VDM_CONTAINER_TYPE^} containers to disable."
-  elif [ ${#VDM_CONTAINER} -ge 1 ]; then
-    # this means we have a single already selected container to disable if it exists
-    if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}" ]; then
-      # set some local variables
-      local evn_file
-      # check if image has its own env file also
-      evn_file=''
-      # shellcheck disable=SC2015
-      [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is stopped
-      runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/docker-compose.yml" down --remove-orphans || {
-        local compose_status=$?
-        unset VDM_CONTAINER
-        return "${compose_status}"
-      }
-      # then remove soft link
-      rm -rf "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}" || return $?
-    else
-      showError "The (${VDM_CONTAINER}) container is not enabled."
-    fi
-    # always unset after
-    VDM_CONTAINER=''
-    unset VDM_CONTAINER
-  else
-    # set some local variables
-    local vdm_disable_me
-    local container
-    local evn_file
-    # get containers to enable
-    vdm_disable_me=$(getSelectedDirectories "Select container/s to disable." \
-      "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/" "Disable ${VDM_CONTAINER_TYPE^} Containers")
-    # check that we have something, else return to main menu
-    if [ ${#vdm_disable_me} -ge 1 ]; then
-      # convert the string to and array
-      IFS=' ' read -r -a vdm_disable_me_array <<<"${vdm_disable_me[@]}"
-      # loop over the directories to build the
-      for containered in "${vdm_disable_me_array[@]}"; do
-        # remove the " from the string
-        container="${containered//\"/}"
-        # check if image has its own env file also
-        evn_file=''
-        # shellcheck disable=SC2015
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/.env" || {
-          [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-        }
-        # make sure the docker image is stopped
-        runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/docker-compose.yml" down --remove-orphans || return $?
-        # then remove soft link
-        rm -rf "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" || return $?
-      done
-    fi
-  fi
+  selection=$(getSelectedDirectories "Select container/s to disable." "$directory/" \
+    "Disable ${VDM_CONTAINER_TYPE^} Containers") || return $?
+  unset VDM_CONTAINER
+  read -r -a projects <<< "$selection"
+  for site in "${projects[@]}"; do
+    site="${site//\"/}"
+    isSafeProjectName "$site" || return 17
+    compose=$(composeProjectFile "$directory/$site") || return 1
+    env_file=$(getContainerEnvFile "$VDM_CONTAINER_TYPE" "$site") || return $?
+    runContainerCompose "$env_file" "$compose" down --remove-orphans || return $?
+    rm -rf -- "${directory:?}/${site:?}" || return $?
+  done
 }
 
-#####################################################################################################################VDM
-######################################## DISABLE OPENSSH
+function joomla__TRuST__disable() {
+  disableComposeProjects
+}
+
 function openssh__TRuST__disable() {
-  if [ -n "${VDM_CONTAINER:-}" ] && ! isValidDomain "${VDM_CONTAINER}"; then
-    showError "The container identifier (${VDM_CONTAINER}) is invalid."
-    unset VDM_CONTAINER
-    return 1
-  fi
-  # check if this type has enabled containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/enabled/"; then
-    showError "There are no ${VDM_CONTAINER_TYPE^} containers to disable."
-  elif [ ${#VDM_CONTAINER} -ge 1 ]; then
-    # this means we have a single already selected container to disable if it exists
-    if [ -d "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}" ]; then
-      # set some local variables
-      local evn_file
-      # check if image has its own env file also
-      evn_file=''
-      # shellcheck disable=SC2015
-      [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is stopped
-      runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}/docker-compose.yml" down --remove-orphans || {
-        local compose_status=$?
-        unset VDM_CONTAINER
-        return "${compose_status}"
-      }
-      # then remove soft link
-      rm -rf "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${VDM_CONTAINER}" || return $?
-    else
-      showError "The (${VDM_CONTAINER}) container is not enabled."
-    fi
-    # always unset after
-    VDM_CONTAINER=''
-    unset VDM_CONTAINER
-  else
-    # set some local variables
-    local vdm_disable_me
-    local container
-    local evn_file
-    # get containers to enable
-    vdm_disable_me=$(getSelectedDirectories "Select container/s to disable." \
-      "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/" "Disable ${VDM_CONTAINER_TYPE^} Containers")
-    # check that we have something, else return to main menu
-    if [ ${#vdm_disable_me} -ge 1 ]; then
-      # convert the string to and array
-      IFS=' ' read -r -a vdm_disable_me_array <<<"${vdm_disable_me[@]}"
-      # loop over the directories to build the
-      for containered in "${vdm_disable_me_array[@]}"; do
-        # remove the " from the string
-        container="${containered//\"/}"
-        # check if image has its own env file also
-        evn_file=''
-        # shellcheck disable=SC2015
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/.env" || {
-          [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-        }
-        # make sure the docker image is stopped
-        runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/docker-compose.yml" down --remove-orphans || return $?
-        # then remove soft link
-        rm -rf "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" || return $?
-      done
-    fi
-  fi
+  disableComposeProjects
 }
 
 #####################################################################################################################VDM
@@ -4412,116 +4169,58 @@ function portainer__TRuST__disable() {
 }
 
 #####################################################################################################################VDM
-######################################## UP JOOMLA
+######################################## UP AND DOWN FOR JOOMLA AND OPENSSH
+# Bare up/down operate on all enabled projects. An explicit CLI selection
+# must never fall back to the batch when the named project is missing.
+function runEnabledProjects() {
+  local directory="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/enabled" site compose env_file target=''
+  local -a projects
+  if cliHasValue VDM_CONTAINER || cliHasValue VDM_SUBDOMAIN; then
+    isSafeProjectName "${VDM_CONTAINER:-}" || return 17
+    target="$VDM_CONTAINER"
+    projects=("$directory/$target")
+    if [ -n "${VDM_SERVICE:-}" ]; then
+      [ "$1" != up ] || set -- "$@" --no-deps
+      set -- "$@" -- "$VDM_SERVICE"
+    fi
+  else
+    if cliHasValue VDM_SERVICE; then echo >&2 'Select a project with --container for --service.'; return 17; fi
+    if ! hasDirectories "$VDM_CONTAINER_TYPE/enabled/"; then
+      showError "There are no ${VDM_CONTAINER_TYPE^} containers enabled."
+      [ "$1" = up ]
+      return $?
+    fi
+    if [ "$1" = down ]; then
+      getInputYesNo "Are you absolutely sure you want to take down all the ${VDM_CONTAINER_TYPE^} containers?" \
+        "Take Down Containers" 8 112 || return 1
+    fi
+    projects=("$directory"/*)
+  fi
+  for site in "${projects[@]}"; do
+    if ! compose=$(composeProjectFile "$site"); then
+      [ -n "$target" ] || continue
+      showError "No enabled Compose project named $target."
+      return 1
+    fi
+    env_file=$(getContainerEnvFile "$VDM_CONTAINER_TYPE" "${site##*/}") || return $?
+    runContainerCompose "$env_file" "$compose" "$@" || return $?
+  done
+}
+
 function joomla__TRuST__up() {
-  # check if this type has enabled containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/enabled/"; then
-    showError "There are no ${VDM_CONTAINER_TYPE^} containers enabled, first enable some containers.\n\
-      (UP and DOWN targets only enabled containers)"
-  else
-    # set some local variables
-    local evn_file
-    local vdm_container
-    # get all zip files
-    for yml in "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/"*/*.yml; do
-      # get the vdm_container value
-      vdm_container="${yml%/docker-compose.yml}"
-      # check if image has its own env file also
-      evn_file=''
-      # check if image has its own env file also
-      # shellcheck disable=SC2015
-      [ -f "${vdm_container}/.env" ] && evn_file="${vdm_container}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is started
-      runContainerCompose "${evn_file}" "${yml}" up -d || return $?
-    done
-  fi
+  runEnabledProjects up -d
 }
 
-#####################################################################################################################VDM
-######################################## UP OPENSSH
 function openssh__TRuST__up() {
-  # check if this type has enabled containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/enabled/"; then
-    showError "There are no ${VDM_CONTAINER_TYPE^} containers enabled, first enable some containers.\n\
-      (UP and DOWN targets only enabled containers)"
-  else
-    # set some local variables
-    local evn_file
-    local vdm_container
-    # get all zip files
-    for yml in "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/"*/*.yml; do
-      # get the vdm_container value
-      vdm_container="${yml%/docker-compose.yml}"
-      # check if image has its own env file also
-      evn_file=''
-      # check if image has its own env file also
-      # shellcheck disable=SC2015
-      [ -f "${vdm_container}/.env" ] && evn_file="${vdm_container}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is started
-      runContainerCompose "${evn_file}" "${yml}" up -d || return $?
-    done
-  fi
+  runEnabledProjects up -d
 }
 
-#####################################################################################################################VDM
-######################################## DOWN JOOMLA
 function joomla__TRuST__down() {
-  # check if this type has enabled containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/enabled/"; then
-    showError "There are no ${VDM_CONTAINER_TYPE^} containers to take down.\n\
-      (UP and DOWN targets only enabled containers)"
-    return 1
-  elif getInputYesNo "Are you absolutely sure you want to take down all the ${VDM_CONTAINER_TYPE^} containers?" \
-      "Take Down Containers" 8 112; then
-    # get all zip files
-    for yml in "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/"*/*.yml; do
-      # get the vdm_container value
-      vdm_container="${yml%/docker-compose.yml}"
-      # check if image has its own env file also
-      evn_file=''
-      # check if image has its own env file also
-      # shellcheck disable=SC2015
-      [ -f "${vdm_container}/.env" ] && evn_file="${vdm_container}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is started
-      runContainerCompose "${evn_file}" "${yml}" down || return $?
-    done
-  else
-    return 1
-  fi
+  runEnabledProjects down
 }
 
-#####################################################################################################################VDM
-######################################## DOWN OPENSSH
 function openssh__TRuST__down() {
-  # check if this type has enabled containers
-  if ! hasDirectories "${VDM_CONTAINER_TYPE}/enabled/"; then
-    showError "There are no ${VDM_CONTAINER_TYPE^} containers to take down."
-    return 1
-  elif getInputYesNo "Are you absolutely sure you want to take down all the ${VDM_CONTAINER_TYPE^} containers?" \
-      "Take Down Containers" 8 112; then
-    # get all zip files
-    for yml in "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/"*/*.yml; do
-      # get the vdm_container value
-      vdm_container="${yml%/docker-compose.yml}"
-      # check if image has its own env file also
-      evn_file=''
-      # check if image has its own env file also
-      # shellcheck disable=SC2015
-      [ -f "${vdm_container}/.env" ] && evn_file="${vdm_container}/.env" || {
-        [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env" ] && evn_file="${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/.env"
-      }
-      # make sure the docker image is started
-      runContainerCompose "${evn_file}" "${yml}" down || return $?
-    done
-  else
-    return 1
-  fi
+  runEnabledProjects down
 }
 
 #####################################################################################################################VDM
@@ -5175,7 +4874,9 @@ function joomla__TRuST__delete() {
           # check if image has its own env file also
           evn_file=$(getContainerEnvFile "${VDM_CONTAINER_TYPE}" "${container}")
           # make sure the docker image is stopped
-          runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/docker-compose.yml" down || return $?
+          local compose
+          compose=$(composeProjectFile "$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/enabled/$container") || return 1
+          runContainerCompose "$evn_file" "$compose" down || return $?
           # then remove soft link
           rm -rf "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" || return $?
         fi
@@ -5225,7 +4926,9 @@ function openssh__TRuST__delete() {
           # make sure the docker image is stopped
           local evn_file
           evn_file=$(getContainerEnvFile "${VDM_CONTAINER_TYPE}" "${container}")
-          runContainerCompose "${evn_file}" "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}/docker-compose.yml" down || return $?
+          local compose
+          compose=$(composeProjectFile "$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/enabled/$container") || return 1
+          runContainerCompose "$evn_file" "$compose" down || return $?
           # then remove soft link
           rm -fr "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled/${container}" || return $?
         fi
@@ -10900,14 +10603,13 @@ function showCommandsHelpMenu() {
 function resolveJoomlaSite() {
   local site="${1:-}"
   VDM_SITE_NAME='' VDM_SITE_DIR='' VDM_SITE_COMPOSE='' VDM_SITE_ENV=''
-  if ! isValidDomain "$site"; then
-    printf 'Invalid website identifier: %s\n' "$site" >&2
+  if ! isSafeProjectName "$site"; then
+    printf 'Invalid project identifier: %s\n' "$site" >&2
     return 1
   fi
   VDM_SITE_NAME="$site"
   VDM_SITE_DIR="${VDM_REPO_PATH}/joomla/available/${site}"
-  VDM_SITE_COMPOSE="${VDM_SITE_DIR}/docker-compose.yml"
-  if [ ! -f "$VDM_SITE_COMPOSE" ]; then
+  if ! VDM_SITE_COMPOSE=$(composeProjectFile "$VDM_SITE_DIR"); then
     printf 'No Compose file exists for website %s.\n' "$site" >&2
     return 1
   fi
@@ -10929,17 +10631,23 @@ function joomlaSiteCompose() {
     local site="${1:-}"
     shift
     resolveJoomlaSite "$site" || exit 1
-    migrationRunCompose "$VDM_SITE_ENV" "$VDM_SITE_COMPOSE" "$@"
+    # Generic controls use the same environment as start and restart.
+    # Data operations still isolate the saved configuration from host exports.
+    if [ -n "${VDM_TASK:-}" ] && usesComposeControls; then
+      OCTOJOOM_NON_INTERACTIVE=true runContainerCompose "$VDM_SITE_ENV" "$VDM_SITE_COMPOSE" "$@"
+    else
+      migrationRunCompose "$VDM_SITE_ENV" "$VDM_SITE_COMPOSE" "$@"
+    fi
   )
 }
 
 function listJoomlaSites() {
-  local compose site
-  for compose in "${VDM_REPO_PATH}/joomla/available/"*/docker-compose.yml; do
-    [ -f "$compose" ] || continue
-    site="${compose%/docker-compose.yml}"
-    site="${site##*/}"
-    isValidDomain "$site" && printf '%s\n' "$site"
+  local directory site
+  for directory in "$VDM_REPO_PATH/${1:-joomla}/available/"*; do
+    site="${directory##*/}"
+    isSafeProjectName "$site" || continue
+    composeProjectFile "$directory" >/dev/null || continue
+    printf '%s\n' "$site"
   done
 }
 
@@ -11012,8 +10720,10 @@ function getJoomlaSiteEnabledState() {
   if [ -L "$enabled" ]; then
     if [ "$enabled" -ef "$available" ]; then printf 'enabled\n'; else printf 'invalid-link\n'; fi
   elif [ -e "$enabled" ]; then
+    local compose enabled_compose
     if [ "${OS_NUMBER:-0}" = 3 ] && [ -d "$enabled" ] &&
-      cmp -s "$available/docker-compose.yml" "$enabled/docker-compose.yml" &&
+      compose=$(composeProjectFile "$available") && enabled_compose=$(composeProjectFile "$enabled") &&
+      cmp -s "$compose" "$enabled_compose" &&
       { { [ ! -e "$available/.env" ] && [ ! -e "$enabled/.env" ]; } ||
         { [ -f "$available/.env" ] && [ -f "$enabled/.env" ] && cmp -s "$available/.env" "$enabled/.env"; }; }; then
       printf 'enabled\n'
@@ -11413,6 +11123,10 @@ function joomlaSiteLifecycle() {
     printf 'Website %s is not enabled; enable it first before using %s.\n' "$site" "$action" >&2
     return 1
   fi
+  if [ -n "${VDM_SERVICE:-}" ]; then
+    [ "$action" = stop ] || set -- "$@" --no-deps
+    set -- "$@" -- "$VDM_SERVICE"
+  fi
   runContainerCompose "$VDM_SITE_ENV" "$VDM_SITE_COMPOSE" "$@"
 }
 
@@ -11436,14 +11150,8 @@ function joomla__TRuST__logs() {
   local site="${VDM_CONTAINER:-}" service="${VDM_SERVICE:-}" tail="${VDM_TAIL:-100}"
   local -a arguments=(logs --tail "$tail")
   [[ "$tail" =~ ^[0-9]+$ ]] || { printf 'Log tail must be a nonnegative number.\n' >&2; return 17; }
-  resolveJoomlaSite "$site" || return 1
-  if [ -n "$service" ]; then
-    local services
-    services=$(joomlaSiteCompose "$site" config --services) || return $?
-    printf '%s\n' "$services" | grep -qxF -- "$service" || { printf 'Unknown service: %s\n' "$service" >&2; return 1; }
-  fi
   [ "${VDM_FOLLOW:-false}" != true ] || arguments+=(--follow)
-  [ -z "$service" ] || arguments+=("$service")
+  [ -z "$service" ] || arguments+=(-- "$service")
   joomlaSiteCompose "$site" "${arguments[@]}"
 }
 
@@ -11923,35 +11631,29 @@ function joomla__TRuST__persistence() {
   )
 }
 
-# Native argv is passed literally, providing the automation equivalent of shell.
+# The interactive shell supplies sh directly. CLI exec passes literal argv without a TTY.
 function joomla__TRuST__exec() {
   (
+    local -a arguments=(exec)
+    if [ "$#" -eq 0 ]; then
+      [ "${#OCTOJOOM_ARGS[@]}" -gt 0 ] || { printf 'Supply a native command after --.\n' >&2; exit 17; }
+      arguments+=(-T)
+      set -- "${OCTOJOOM_ARGS[@]}"
+    fi
     readJoomlaSiteFacts "${VDM_CONTAINER:-}" || exit 1
     local service="${VDM_SERVICE:-$VDM_SITE_SERVICE}"
-    local -a arguments=(exec -T)
-    [ "${#OCTOJOOM_ARGS[@]}" -gt 0 ] || { printf 'Supply a native command after --.\n' >&2; exit 17; }
-    [ -n "$service" ] || { printf 'Cannot resolve the selected service.\n' >&2; exit 1; }
-    printf '%s\n' "$VDM_SITE_SERVICES" | grep -qxF -- "$service" || {
-      printf 'Unknown service: %s\n' "$service" >&2; exit 1;
-    }
-    if [ "$service" = "$VDM_SITE_SERVICE" ]; then
-      [ -n "$VDM_SITE_DOCROOT" ] || { printf 'Cannot resolve the website document root.\n' >&2; exit 1; }
+    if [[ -z "$service" && "$VDM_SITE_SERVICES" != *$'\n'* ]]; then service="$VDM_SITE_SERVICES"; fi
+    [ -n "$service" ] || { printf 'Select a Compose service with --service.\n' >&2; exit 17; }
+    if [[ "$service" = "$VDM_SITE_SERVICE" && -n "$VDM_SITE_DOCROOT" ]]; then
       arguments+=(--workdir "$VDM_SITE_DOCROOT")
     fi
-    # Database and companion services retain their own image's working directory.
-    joomlaSiteCompose "$VDM_SITE_NAME" "${arguments[@]}" "$service" "${OCTOJOOM_ARGS[@]}"
+    joomlaSiteCompose "$VDM_SITE_NAME" "${arguments[@]}" -- "$service" "$@"
   )
 }
 
 function joomla__TRuST__shell() {
-  (
-    [[ -t 0 && -t 1 ]] || { printf 'A website shell requires an interactive terminal.\n' >&2; exit 17; }
-    readJoomlaSiteFacts "${VDM_CONTAINER:-}" || exit 1
-    [[ -n "$VDM_SITE_SERVICE" && -n "$VDM_SITE_DOCROOT" ]] || {
-      printf 'Cannot resolve the website service and document root.\n' >&2; exit 1;
-    }
-    joomlaSiteCompose "$VDM_SITE_NAME" exec --workdir "$VDM_SITE_DOCROOT" "$VDM_SITE_SERVICE" sh
-  )
+  [[ -t 0 && -t 1 ]] || { printf 'A container shell requires an interactive terminal.\n' >&2; return 17; }
+  joomla__TRuST__exec sh
 }
 
 # Permission repair shares the original Joomla file/directory helpers but uses
@@ -12018,7 +11720,7 @@ function showJoomlaPersistence() {
 function runJoomlaSiteAction() {
   (
     local site="$1" action="$2" status=0
-    local VDM_CONTAINER="$site" VDM_CONTAINER_TYPE=joomla VDM_ACTION=''
+    local VDM_CONTAINER="$site" VDM_CONTAINER_TYPE=joomla VDM_TASK="$action" VDM_ACTION=''
     # Disabled sites still have files, configuration, backups and tools. Guard
     # only service lifecycle actions, including selections from a stale menu.
     case "$action" in
@@ -12070,6 +11772,7 @@ function runJoomlaSiteAction() {
         ;;
       website|admin|viewer|mail|directory) VDM_ACTION="$action"; joomla__TRuST__open ;;
       files) joomla__TRuST__shell ;;
+      shell:*) VDM_SERVICE="${action#shell:}" joomla__TRuST__shell ;;
       permissions) local VDM_PUID='' VDM_PGID=''; joomla__TRuST__permissions ;;
       *) return 17 ;;
     esac
@@ -12137,7 +11840,7 @@ function showJoomlaWebsiteReport() {
 }
 
 function showJoomlaWebsiteInformation() {
-  local site choice details status hint initial_site="${1:-}" details_only="${2:-false}"
+  local VDM_TASK=info site choice details status hint initial_site="${1:-}" details_only="${2:-false}"
   local -a sites=() actions=()
   while true; do
     if [ -n "$initial_site" ]; then
@@ -12153,7 +11856,7 @@ function showJoomlaWebsiteInformation() {
       site=$(whiptail --menu 'Select a website' 23 112 15 --title "Website Information | ${PROGRAM_NAME}" --backtitle "$BACK_TITLE" "${sites[@]}" 3>&2 2>&1 1>&3) || return 0
       [ "$site" != back ] || return 0
     fi
-    while [ -f "${VDM_REPO_PATH}/joomla/available/${site}/docker-compose.yml" ]; do
+    while composeProjectFile "$VDM_REPO_PATH/joomla/available/$site" >/dev/null; do
       # Facts and flags stay inside this menu invocation; site ENV is never loaded.
       readJoomlaSiteFacts "$site" || break
       details=$(showJoomlaSiteFacts summary)
@@ -12172,7 +11875,14 @@ function showJoomlaWebsiteInformation() {
       [ -z "$VDM_SITE_MAIL_URL" ] || actions+=(mail 'Open mail viewer')
       if [ -n "$VDM_SITE_HOST_PATH" ]; then
         actions+=(directory 'Open website directory' permissions 'Repair website file permissions')
-      elif [ -n "$VDM_SITE_SERVICE" ]; then actions+=(files 'Open website container shell'); fi
+      elif [ -n "$VDM_SITE_SERVICE" ]; then
+        actions+=(files 'Open website container shell')
+      else
+        local service
+        while IFS= read -r service; do
+          [ -z "$service" ] || actions+=("shell:$service" "Open $service shell")
+        done <<< "${VDM_SITE_SERVICES:-}"
+      fi
       isFunc joomla__TRuST__php && actions+=(php-switch 'Change PHP version' php-settings 'Change PHP settings')
       isFunc joomla__TRuST__webserver && actions+=(webserver 'Change webserver')
       isFunc joomla__TRuST__docroot && actions+=(docroot 'Change document root')
@@ -15396,7 +15106,7 @@ function getInputNow() {
 function getSelectedDirectory() {
   local requested='' requested_path="${2%/}"
   if [[ "$requested_path" == "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available" || "$requested_path" == "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled" ]] && [ -n "${VDM_CONTAINER:-}" ]; then
-    isValidDomain "$VDM_CONTAINER" || return 17
+    isSafeProjectName "$VDM_CONTAINER" || return 17
     requested="$VDM_CONTAINER"
   elif [ "$requested_path" = "$VDM_PROJECT_PATH" ]; then
     requested="${VDM_PROJECT:-}"
@@ -15455,7 +15165,7 @@ function getSelectedDirectory() {
 function getSelectedDirectories() {
   local requested='' requested_path="${2%/}"
   if [[ "$requested_path" == "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available" || "$requested_path" == "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/enabled" ]] && [ -n "${VDM_CONTAINER:-}" ]; then
-    isValidDomain "$VDM_CONTAINER" || return 17
+    isSafeProjectName "$VDM_CONTAINER" || return 17
     requested="$VDM_CONTAINER"
   elif [ "$requested_path" = "$VDM_PROJECT_PATH" ]; then
     requested="${VDM_PROJECT:-}"
@@ -20206,11 +19916,15 @@ function cliConfigPath() {
     settings) printf '%s/.env\n' "$VDM_SRC_PATH";;
     joomla|openssh)
       if [ -n "$site" ]; then
-        isValidDomain "$site" || return 17
-        [ -f "$VDM_REPO_PATH/$type/available/$site/docker-compose.yml" ] || return 1
+        isSafeProjectName "$site" || return 17
+        local compose
+        compose=$(composeProjectFile "$VDM_REPO_PATH/$type/available/$site") || return 1
         case "$kind" in
-          compose) printf '%s/%s/available/%s/docker-compose.yml\n' "$VDM_REPO_PATH" "$type" "$site";;
-          env) getContainerEnvFile "$type" "$site" available;; *) return 17;;
+          compose) printf '%s\n' "$compose";;
+          env)
+            if [ "${VDM_ACTION:-}" = replace ]; then printf '%s/.env\n' "${compose%/*}"
+            else getContainerEnvFile "$type" "$site" available; fi;;
+          *) return 17;;
         esac
       elif [ "$kind" = env ]; then printf '%s/%s/.env\n' "$VDM_REPO_PATH" "$type"
       else echo >&2 'ERROR: Select a container for its Compose configuration.'; return 17; fi;;
@@ -20231,7 +19945,7 @@ function cliComposeProjectName() {
 }
 
 function cliConfiguration() {
-  local file kind="${VDM_CONFIG_KIND:-compose}" candidate backup compose='' env_file='' running='' service status=0
+  local file kind="${VDM_CONFIG_KIND:-compose}" candidate backup='' compose='' env_file='' running='' service status=0
   local candidate_compose candidate_env project_directory original_project candidate_project configured note=''
   file=$(cliConfigPath) || return $?
   [ -n "$file" ] || return 1
@@ -20239,15 +19953,21 @@ function cliConfiguration() {
     path) printf '%s\n' "$file";;
     read) cat -- "$file";;
     replace)
-      if [ ! -f "${VDM_INPUT_FILE:-}" ] || [ -L "$VDM_INPUT_FILE" ] || [ ! -f "$file" ] || [ -L "$file" ]; then echo >&2 'ERROR: Replacement requires --file with a regular file and an existing configuration.'; return 17; fi
+      if [[ ! -f ${VDM_INPUT_FILE:-} || -L $VDM_INPUT_FILE || -L $file || ( -e $file && ! -f $file ) ]]; then
+        echo >&2 'ERROR: Replacement requires a regular input file and configuration target.'
+        return 17
+      fi
+      if [[ ! -f $file && ( $kind != env || -z ${VDM_CONTAINER:-} || ! $VDM_CONTAINER_TYPE =~ ^(joomla|openssh)$ ) ]]; then
+        echo >&2 'ERROR: The configuration to replace does not exist.'
+        return 17
+      fi
       candidate=$(mktemp "${file}.candidate.XXXXXX") || return 1
       if ! cp "$VDM_INPUT_FILE" "$candidate" || ! chmod 600 "$candidate"; then rm -f "$candidate"; return 1; fi
       if [ "$VDM_CONTAINER_TYPE" = settings ]; then
         (loadEnvFile "$candidate") || { rm -f "$candidate"; return 17; }
       else
-        if [ -n "${VDM_CONTAINER:-}" ]; then compose="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/available/$VDM_CONTAINER/docker-compose.yml"
-        elif [[ "$VDM_CONTAINER_TYPE" == traefik || "$VDM_CONTAINER_TYPE" == portainer ]]; then compose="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/docker-compose.yml"; fi
-        if [ -n "$compose" ]; then
+        if [[ -n ${VDM_CONTAINER:-} || $VDM_CONTAINER_TYPE == traefik || $VDM_CONTAINER_TYPE == portainer ]]; then
+          compose=$(VDM_CONFIG_KIND=compose cliConfigPath) || { rm -f "$candidate"; return 1; }
           env_file=$(getContainerEnvFile "$VDM_CONTAINER_TYPE" "${VDM_CONTAINER:-}" available)
           project_directory="${compose%/*}"
           candidate_compose="$compose" candidate_env="$env_file"
@@ -20266,23 +19986,32 @@ function cliConfiguration() {
           fi
         fi
       fi
-      backup=$(mktemp "${file}.backup.XXXXXX") || { rm -f "$candidate"; return 1; }
-      if ! cp -p "$file" "$backup" || ! mv -f "$candidate" "$file"; then rm -f "$candidate" "$backup"; return 1; fi
+      if [ -f "$file" ]; then
+        backup=$(mktemp "${file}.backup.XXXXXX") || { rm -f "$candidate"; return 1; }
+        cp -p "$file" "$backup" || { rm -f "$candidate" "$backup"; return 1; }
+      fi
+      mv -f "$candidate" "$file" || { rm -f "$candidate" "$backup"; return 1; }
       if [ -n "$compose" ] && [ -n "$running" ]; then
         local -a services=()
         while IFS= read -r service; do
           if [ -n "$service" ] && grep -Fxq -- "$service" <<< "$configured"; then services+=("$service"); fi
         done <<< "$running"
         if [ "${#services[@]}" -gt 0 ]; then
-          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || status=$?
+          # A new project .env overrides the original shared file only for this project.
+          [ "$kind" != env ] || candidate_env="$file"
+          runContainerCompose "$candidate_env" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || status=$?
         fi
         if [ "$status" -ne 0 ]; then
-          cp -p "$backup" "$file" || { echo >&2 "ERROR: Restore the retained configuration: $backup"; return "$status"; }
-          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || echo >&2 "ERROR: Configuration restored; runtime recovery failed. Backup: $backup"
+          if [ -n "$backup" ]; then
+            cp -p "$backup" "$file" || { echo >&2 "ERROR: Restore the retained configuration: $backup"; return "$status"; }
+          else
+            rm -f "$file" || return "$status"
+          fi
+          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || echo >&2 "ERROR: Configuration restored; runtime recovery failed.${backup:+ Backup: $backup}"
           return "$status"
         fi
       fi
-      printf 'Configuration saved. Previous file: %s\n' "$backup"
+      printf 'Configuration saved.%s\n' "${backup:+ Previous file: $backup}"
       [ -z "$note" ] || printf '%s\n' "$note";;
     *) echo >&2 'ERROR: Configuration action must be path, read or replace.'; return 17;;
   esac
@@ -20751,10 +20480,7 @@ function cliComplete() {
   case "$previous" in
     --type) printf '%s\n' joomla openssh traefik portainer settings domains directory;;
     --task) cliTaskNames "$type";;
-    --container)
-      for path in "${VDM_REPO_PATH}/${type}/available/"*/docker-compose.yml; do
-        [ -f "$path" ] || continue; item="${path%/*}"; printf '%s\n' "${item##*/}"
-      done;;
+    --container) listJoomlaSites "$type";;
     --action)
       case "$type/$task" in
         joomla/persistence) printf '%s\n' status set;;
@@ -20864,7 +20590,7 @@ function usesComposeControls() {
   [ -z "${VDM_CONTAINER:-}" ] || task="${task:-enable}"
   case "$task" in
     '') [ -z "${VDM_CONTAINER_TYPE:-}" ] ;;
-    enable|disable|up|down|start|stop|restart|redeploy|edit) return 0 ;;
+    enable|disable|up|down|start|stop|restart|redeploy|edit|list|info|path|open|logs|exec|shell|files|shell:*) return 0 ;;
     config) [ "${VDM_CONTAINER_TYPE:-}" != settings ] ;;
     *) return 1 ;;
   esac
@@ -20947,8 +20673,8 @@ function cliPreflight() {
       fi
       [ "$VDM_CONTAINER_TYPE" != portainer ] || : "${VDM_SUBDOMAIN:=port}";;
     joomla/enable|joomla/disable|openssh/enable|openssh/disable|joomla/delete|openssh/delete|joomla/clone)
-      isValidDomain "${VDM_CONTAINER:-}" || { echo >&2 'ERROR: This task requires --container.'; return 17; }
-      [ -f "${VDM_REPO_PATH}/${VDM_CONTAINER_TYPE}/available/${VDM_CONTAINER}/docker-compose.yml" ] || return 1
+      isSafeProjectName "${VDM_CONTAINER:-}" || { echo >&2 'ERROR: This task requires --container.'; return 17; }
+      composeProjectFile "$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/available/$VDM_CONTAINER" >/dev/null || return 1
       if [ "$VDM_TASK" = clone ]; then
         if ! [[ "${VDM_KEY:-}" =~ ^[A-Za-z]+$ ]] || [ -z "${VDM_DOMAIN:-}" ] || [ -z "${VDM_SUBDOMAIN:-}" ]; then echo >&2 'ERROR: Clone also requires destination --key, --domain and --sub-domain.'; return 17; fi
       fi;;

@@ -381,7 +381,7 @@ esac
 HOOK
   run joomla__TRuST__exec
   assert_status 28
-  assert_command '^docker compose .*first.* exec -T --workdir /var/www/html joomlaalpha php -r'
+  assert_command '^docker compose .*first.* exec -T --workdir /var/www/html -- joomlaalpha php -r'
   [ ! -e unsafe ]
 }
 
@@ -473,8 +473,44 @@ HOOK
   OCTOJOOM_ARGS=(mariadb --version)
   run joomla__TRuST__exec
   assert_success
-  assert_command '^docker compose .* exec -T mariadbalpha mariadb --version$'
+  assert_command '^docker compose .* exec -T -- mariadbalpha mariadb --version$'
   refute_command '^docker compose .*exec -T --workdir .*mariadbalpha'
+}
+
+@test "custom projects use the sole service or an explicit choice without a Joomla root" {
+  VDM_CONTAINER=jobs.example.test
+  local dir="$VDM_REPO_PATH/joomla/available/$VDM_CONTAINER"
+  mkdir -p "$dir"
+  printf 'services:\n  queue:\n    image: busybox\n' > "$dir/docker-compose.yml"
+  OCTOJOOM_ARGS=(pwd)
+  run joomla__TRuST__exec
+  assert_success
+  assert_command '^docker compose .* exec -T -- queue pwd$'
+
+  printf '  worker:\n    image: busybox\n' >> "$dir/docker-compose.yml"
+  run joomla__TRuST__exec
+  assert_status 17
+  assert_output_contains --service
+  VDM_SERVICE=worker
+  run joomla__TRuST__exec sh
+  assert_success
+  assert_command '^docker compose .* exec -- worker sh$'
+}
+
+@test "custom project menu opens the shell for the chosen service" {
+  make_joomla_container alpha ALPHA first
+  readJoomlaSiteFacts() { VDM_SITE_ENABLED=enabled VDM_SITE_SERVICE='' VDM_SITE_SERVICES=$'queue\nworker'; }
+  showJoomlaSiteFacts() { echo 'Job queue'; }
+  joomla__TRuST__shell() { printf '%s\n' "$VDM_SERVICE" > "$SANDBOX/selected"; }
+  showJoomlaWebsiteMenu() {
+    printf '%s\n' "$@" > "$SANDBOX/actions"
+    if [ -f "$SANDBOX/selected" ]; then echo back; else echo shell:worker; fi
+  }
+  run showJoomlaWebsiteInformation first.vdm.dev true
+  assert_success
+  assert_file_contains "$SANDBOX/actions" shell:queue
+  assert_file_contains "$SANDBOX/actions" shell:worker
+  assert_file_contains "$SANDBOX/selected" worker
 }
 
 @test "information retains configured database and viewer images when Docker is unavailable" {
