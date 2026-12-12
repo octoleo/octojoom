@@ -68,7 +68,7 @@ JSON
 @test "JSON: invalid schema and unknown options are rejected" {
   command -v jq >/dev/null || skip 'jq is optional'
   local request="$SANDBOX/request.json" content
-  for content in '{"options":{"typo":"x"}}' '{"args":[12]}' '{"extra":true}' '{"options":{"enable":"maybe"}}' '{"options":{"domain":"bad\u0000name"}}'; do
+  for content in '{"options":{"typo":"x"}}' '{"options":{"service":""}}' '{"args":[12]}' '{"extra":true}' '{"options":{"enable":"maybe"}}' '{"options":{"domain":"bad\u0000name"}}'; do
     printf '%s' "$content" >"$request"
     run parseCLI --input-json "$request"
     assert_status 17
@@ -308,6 +308,11 @@ JSON
   mkdir -p "$directory"
   printf 'services:\n  queue:\n    image: busybox\n' > "$directory/compose.yaml"
   printf 'APP=shared\n' > "$shared"
+  # Simulate a Git Bash enabled copy, which must follow the original on both outcomes.
+  local enabled="$VDM_REPO_PATH/joomla/enabled/jobs.example.test"
+  OS_NUMBER=3
+  mkdir -p "${enabled%/*}"
+  cp -R "$directory" "$enabled"
   VDM_CONTAINER_TYPE=joomla VDM_CONTAINER=jobs.example.test VDM_ACTION=replace
   VDM_CONFIG_KIND=env VDM_INPUT_FILE="$SANDBOX/job.env"
   printf 'APP=private\n' > "$VDM_INPUT_FILE"
@@ -321,6 +326,7 @@ JSON
   run cliConfiguration
   assert_status 9
   refute_file_exists "$directory/.env"
+  refute_file_exists "$enabled/.env"
   assert_equal "$(cat "$shared")" 'APP=shared'
   assert_equal "$(cat "$STUB_DIR/refresh")" "$(printf '%s\n' "$directory/.env" "$shared")"
   rm "$shared"
@@ -328,6 +334,8 @@ JSON
   run cliConfiguration
   assert_success
   cmp "$directory/.env" "$VDM_INPUT_FILE"
+  cmp "$enabled/.env" "$VDM_INPUT_FILE"
+  assert_equal "$(getJoomlaSiteEnabledState "$VDM_CONTAINER")" enabled
 }
 
 @test "configuration: stopped sites stay stopped and failed running updates restore previous content" {

@@ -10716,14 +10716,15 @@ function joomlaApplicationService() {
 # Git Bash may implement ln -s by copying a directory. Such a copy represents
 # this site only while its effective configuration still matches the source.
 function getJoomlaSiteEnabledState() {
-  local available="${VDM_REPO_PATH}/joomla/available/$1" enabled="${VDM_REPO_PATH}/joomla/enabled/$1"
+  local directory="$VDM_REPO_PATH/${2:-joomla}"
+  local available="$directory/available/$1" enabled="$directory/enabled/$1"
   if [ -L "$enabled" ]; then
     if [ "$enabled" -ef "$available" ]; then printf 'enabled\n'; else printf 'invalid-link\n'; fi
   elif [ -e "$enabled" ]; then
     local compose enabled_compose
     if [ "${OS_NUMBER:-0}" = 3 ] && [ -d "$enabled" ] &&
       compose=$(composeProjectFile "$available") && enabled_compose=$(composeProjectFile "$enabled") &&
-      cmp -s "$compose" "$enabled_compose" &&
+      [ "${compose##*/}" = "${enabled_compose##*/}" ] && cmp -s "$compose" "$enabled_compose" &&
       { { [ ! -e "$available/.env" ] && [ ! -e "$enabled/.env" ]; } ||
         { [ -f "$available/.env" ] && [ -f "$enabled/.env" ] && cmp -s "$available/.env" "$enabled/.env"; }; }; then
       printf 'enabled\n'
@@ -19946,7 +19947,8 @@ function cliComposeProjectName() {
 
 function cliConfiguration() {
   local file kind="${VDM_CONFIG_KIND:-compose}" candidate backup='' compose='' env_file='' running='' service status=0
-  local candidate_compose candidate_env project_directory original_project candidate_project configured note=''
+  local candidate_compose candidate_env project_directory original_project candidate_project configured note='' mirror=''
+  local -a services=()
   file=$(cliConfigPath) || return $?
   [ -n "$file" ] || return 1
   case "${VDM_ACTION:-path}" in
@@ -19990,9 +19992,15 @@ function cliConfiguration() {
         backup=$(mktemp "${file}.backup.XXXXXX") || { rm -f "$candidate"; return 1; }
         cp -p "$file" "$backup" || { rm -f "$candidate" "$backup"; return 1; }
       fi
+      # Git Bash may have copied the enabled project. Only mirror a matching copy.
+      if [[ "${OS_NUMBER:-0}" = 3 && -n ${VDM_CONTAINER:-} && $VDM_CONTAINER_TYPE =~ ^(joomla|openssh)$ ]]; then
+        local enabled="$VDM_REPO_PATH/$VDM_CONTAINER_TYPE/enabled/$VDM_CONTAINER"
+        if [ ! -L "$enabled" ] && [ "$(getJoomlaSiteEnabledState "$VDM_CONTAINER" "$VDM_CONTAINER_TYPE")" = enabled ]; then
+          mirror="$enabled/${file##*/}"
+        fi
+      fi
       mv -f "$candidate" "$file" || { rm -f "$candidate" "$backup"; return 1; }
-      if [ -n "$compose" ] && [ -n "$running" ]; then
-        local -a services=()
+      if [ -n "$running" ]; then
         while IFS= read -r service; do
           if [ -n "$service" ] && grep -Fxq -- "$service" <<< "$configured"; then services+=("$service"); fi
         done <<< "$running"
@@ -20001,15 +20009,23 @@ function cliConfiguration() {
           [ "$kind" != env ] || candidate_env="$file"
           runContainerCompose "$candidate_env" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || status=$?
         fi
-        if [ "$status" -ne 0 ]; then
-          if [ -n "$backup" ]; then
-            cp -p "$backup" "$file" || { echo >&2 "ERROR: Restore the retained configuration: $backup"; return "$status"; }
-          else
-            rm -f "$file" || return "$status"
-          fi
-          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || echo >&2 "ERROR: Configuration restored; runtime recovery failed.${backup:+ Backup: $backup}"
-          return "$status"
+      fi
+      if [[ -n $mirror && $status = 0 ]]; then
+        if ! candidate=$(mktemp "$mirror.XXXXXX") || ! cp -p "$file" "$candidate" || ! mv -f "$candidate" "$mirror"; then
+          status=1
+          rm -f "$candidate"
         fi
+      fi
+      if [ "$status" -ne 0 ]; then
+        if [ -n "$backup" ]; then
+          cp -p "$backup" "$file" || { echo >&2 "ERROR: Restore the retained configuration: $backup"; return "$status"; }
+        else
+          rm -f "$file" || return "$status"
+        fi
+        if [ "${#services[@]}" -gt 0 ]; then
+          runContainerCompose "$env_file" "$compose" --project-directory "$project_directory" up -d --no-deps "${services[@]}" || echo >&2 "ERROR: Configuration restored; runtime recovery failed.${backup:+ Backup: $backup}"
+        fi
+        return "$status"
       fi
       printf 'Configuration saved.%s\n' "${backup:+ Previous file: $backup}"
       [ -z "$note" ] || printf '%s\n' "$note";;
@@ -20272,7 +20288,7 @@ function cliReadJSON() {
       *) variable=$(cliOptionVariable "--$option") || { echo >&2 "ERROR: Unknown JSON option: $option"; return 17; };;
     esac
     case "$variable" in
-      VDM_CONTAINER|VDM_TABLES) [ -n "$value" ] || { echo >&2 'ERROR: Site and table selections cannot be empty.'; return 17; };;
+      VDM_CONTAINER|VDM_SERVICE|VDM_TABLES) [ -n "$value" ] || { echo >&2 'ERROR: Project, service and table selections cannot be empty.'; return 17; };;
     esac
     cliRememberValue "$variable" "$value"
     [ "$variable" != VDM_DOMAIN ] || cliRememberValue VDM_ARG_DOMAIN true
