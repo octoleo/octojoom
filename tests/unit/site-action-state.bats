@@ -133,7 +133,11 @@ SH
   local directory="$VDM_REPO_PATH/joomla/available/n8n_local" action
   mkdir -p "$directory" "$VDM_SRC_PATH"
   printf 'GENERIC_TIMEZONE=Africa/Windhoek\n' > "$VDM_SRC_PATH/.env"
-  printf 'services:\n  worker:\n    image: ${WORKER_IMAGE:?}\n' > "$directory/compose.yml"
+  cat > "$directory/compose.yml" <<'YAML'
+services:
+  worker:
+    image: ${WORKER_IMAGE:?}
+YAML
   link_enabled joomla n8n_local
   export WORKER_IMAGE=busybox
   hook_command docker <<'SH'
